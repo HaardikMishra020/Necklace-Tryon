@@ -7,6 +7,7 @@ import numpy as np
 
 NECK = (3343, 1596)                                      # the neck-shoulder corners, picture left and right: same surface points on every body
 MIDDLE = [*range(2852, 2856), *range(5681, 5715)]        # the middle line of the chest
+NECK_RADIUS = 0.085                                      # m: the front of the neck lies this near its axis, the chin does not
 PAST, CLEAR = 0.3, 0.2                                   # cm: ends this far past the corners; the piece rests this far above the skin
 
 
@@ -39,6 +40,7 @@ class Chest:
 
     def __init__(self, body, faces):
         v = body["pred_vertices"].astype(float) + body["pred_cam_t"]
+        v0 = body["pred_keypoints_3d"].astype(float)
         self.v, self.faces, self.focal, self.size = v, faces, float(body["focal"]), body["size"]
         left, right = v[list(NECK)]
         middle = v[MIDDLE]
@@ -65,6 +67,34 @@ class Chest:
         self.fit = np.linalg.lstsq(self.terms(X[near], Y[near]), F[near], rcond=None)[0]
         self.miss = float(np.sqrt(np.mean((self.terms(X[near], Y[near]) @ self.fit - F[near]) ** 2)))
         self.low = F[near].min()
+        self.rise = float(max(-(self.out @ self.down(body)), 0) / (self.y @ self.down(body)))      # standing out from the chest by 1 also lifts by this
+        # the jaw is not neck: near the neck's own axis only, or a low chin would push a collar far out
+        ears = v0[[3, 4]].mean(0) + body["pred_cam_t"]; base = (left + right) / 2; axis = (ears - base) / np.linalg.norm(ears - base)
+        from_axis = v - base; from_axis = np.linalg.norm(from_axis - (from_axis @ axis)[:, None] * axis, axis=1)
+        self.neck_front(X, Y, F, from_axis < NECK_RADIUS)
+
+    def neck_front(self, X, Y, F, neck):
+        """How far the front of the neck stands out from the chest's smooth surface, on a 1 mm grid: a tall collar rests against it.
+
+        The chest's surface alone runs on behind the neck, and rows above the throat hollow would then count as hidden by it."""
+        n = 200; put = np.stack([X * 1000 + n / 2, (Y - self.top) * 1000 + 15], -1)          # 20 cm across, from 1.5 cm above the corners down
+        tri = put[self.faces]; F3 = F[self.faces]
+        ok = np.flatnonzero((tri.max(1) > 0).all(1) & (tri.min(1) < n).all(1) & (F3.min(1) > self.low - 0.05) & neck[self.faces].all(1))
+        front = np.full((n, n), -1.0, np.float32)
+        for i in ok[np.argsort(F3[ok].mean(1))]:
+            cv2.fillConvexPoly(front, np.round(tri[i] * 8).astype(np.int32), float(F3[i].mean()), shift=3)
+        gy, gx = np.mgrid[:n, :n] / 1000.0
+        x, y = gx - n / 2000, gy + self.top - 0.015
+        out = np.clip(front - np.maximum(self.terms(x, y) @ self.fit, self.low - 0.02), 0, 0.12) * np.clip((0.01 - y) / 0.02, 0, 1)      # fades out just below the throat hollow
+        out[:35] = out[35]                                     # higher up the chin would stand out
+        aside = np.clip((np.abs(x - (self.neck[0][0] + self.neck[1][0]) / 2) / self.half - 0.5) / 0.4, 0, 1)
+        out *= 1 - aside * np.clip(1 - (y - self.top) / 0.03, 0, 1)         # the ends turn back round the side of the neck
+        self.raised = cv2.GaussianBlur(out.astype(np.float32), (0, 0), 6)
+
+    def raise_by(self, x, y):
+        at = [np.asarray(v, np.float32).reshape(-1, 1) for v in (x * 1000 + 100, np.maximum((y - self.top) * 1000 + 15, 0))]
+        got = [cv2.remap(self.raised, a, b, cv2.INTER_LINEAR, borderValue=0).ravel() for a, b in zip(*(np.array_split(v, len(v) // 30000 + 1) for v in at))]
+        return np.concatenate(got).reshape(np.shape(x))
 
     @staticmethod
     def down(body):
@@ -77,7 +107,7 @@ class Chest:
 
     def point(self, x, y, lift=0.0):
         """Camera coordinates of points on the piece, lifted off the skin."""
-        f = lambda a, b: np.maximum(self.terms(a, b) @ self.fit, self.low - 0.02)
+        f = lambda a, b: np.maximum(self.terms(a, b) @ self.fit, self.low - 0.02) + self.raise_by(a, b)
         e = 0.002
         z, zx, zy = f(x, y), (f(x + e, y) - f(x - e, y)) / (2 * e), (f(x, y + e) - f(x, y - e)) / (2 * e)
         n = -zx[..., None] * self.x - zy[..., None] * self.y + self.out
@@ -108,10 +138,22 @@ def lay(info, line, alpha, chest, wide):
     ends = [(q[i, 0] - middle) * size for i in (0, -1)]
     want = [chest.neck[0][0] - PAST / 100, chest.neck[1][0] + PAST / 100]
 
+    # a collar resting on the front of the neck stands out from the chest; it goes round the neck level, so its front slides down as far as that lifts it
+    r = np.argwhere(alpha > 110)[:, ::-1] @ spin.T
+    along = np.linspace(0, 1, len(q)); r = r[np.argsort(r[:, 0])]
+    cut = np.searchsorted(r[:, 0], np.c_[q[:, 0] - 0.003 / size, q[:, 0] + 0.003 / size])
+    inner = np.array([r[i:j, 1].min() if j > i else top for i, j in cut])                 # the piece's upper edge above each point of the line
+    x, y = (q[:, 0] - middle) * size, (inner - top) * size + chest.top - PAST / 100
+    slide = np.zeros(len(q))
+    for _ in range(20):
+        slide += 0.5 * (chest.raise_by(x, y + slide) * chest.rise - slide)
+    slide *= np.clip(np.median(slide[80:121]) / 0.005, 0, 1)           # a low collar's front lies on the chest: nothing to slide
+    slide = cv2.GaussianBlur(slide.reshape(-1, 1).astype(np.float32), (0, 0), 0.04 * len(q)).ravel()
+
     def onto(p, share):
         """share: how far along the line each point belongs, 0 to 1. Only the ends are bent, to meet the neck."""
         r = p @ spin.T
         x, y = (r[:, 0] - middle) * size, (r[:, 1] - top) * size + chest.top - PAST / 100
         x = x + np.clip(1 - 2 * share, 0, 1) ** 3 * (want[0] - ends[0]) + np.clip(2 * share - 1, 0, 1) ** 3 * (want[1] - ends[1])
-        return x, y
-    return onto, size, {"tilt_in_photo": round(tilt, 1), "mirror_match": round(match, 2)}
+        return x, y + np.interp(share, along, slide)
+    return onto, size, {"slid_down_cm": round(float(slide.max()) * 100, 1), "tilt_in_photo": round(tilt, 1), "mirror_match": round(match, 2)}

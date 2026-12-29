@@ -85,6 +85,37 @@ def corner(rows, edge, sign, chin_y, ppc):
     return None
 
 
+def hair_over_shoulder(layers, body, chin, end, sign, ppc):
+    """Whether hair lies over the shoulder just above this end: going outwards there, hair is followed by skin again. The real corner is then higher, under the hair."""
+    skin, hair, rows = layers["body"] > 0.5, layers["hair"] > 0.5, []
+    for y in range(int(max(end[1] - ppc, 0)), int(end[1] - 0.1 * ppc)):
+        x = int(chin[0])
+        while 0 < x < body.shape[1] - 1 and body[y, x]:
+            x += sign
+        line = np.arange(x, np.clip(x + sign * int(3 * ppc), 0, body.shape[1] - 1), sign)
+        over = hair[y, line]
+        rows.append(over[:max(int(0.2 * ppc), 1)].mean() > 0.5 and (skin[y, line] & ~over)[int(np.argmax(over)):].sum() > 0.3 * ppc if len(line) else False)
+    return len(rows) > 0 and np.mean(rows) > 0.7
+
+
+def bare_beside_hair(layers, body, chin, end, sign, ppc):
+    """Whether this corner is bare while hair touches the shoulder within 1.2 cm outside it: the necklace then goes under that hair."""
+    hair, beside = layers["hair"] > 0.5, []
+    for y in range(int(max(end[1] - 1.5 * ppc, 0)), int(end[1])):
+        x = int(chin[0])
+        while 0 < x < body.shape[1] - 1 and body[y, x]:
+            x += sign
+        a, b = sorted((x, x + sign * int(0.5 * ppc)))
+        beside.append(hair[y, max(a, 0):max(b, 1)].mean() > 0.5)
+    touch = False
+    for x in range(int(end[0]), int(np.clip(end[0] + sign * 1.2 * ppc, 0, body.shape[1] - 1)), sign):
+        rows = np.flatnonzero(body[int(max(end[1] - ppc, 0)):, x])
+        if len(rows):
+            top = int(max(end[1] - ppc, 0)) + rows[0]
+            touch |= hair[max(top - int(0.2 * ppc), 0):top + 1, x].mean() > 0.5
+    return len(beside) > 0 and np.mean(beside) < 0.4 and touch
+
+
 def ends(layers, chin, ppc):
     """Both ends and how each was found, or None when neither side shows a corner. layers: hair and body, 0-1."""
     rows, edge = edges(solid_body(layers, ppc), chin, ppc)
@@ -94,6 +125,12 @@ def ends(layers, chin, ppc):
     if found == [None, None]:
         return None
     how = ["corner" if c else "level with the other side" for c in found]
+    body = solid_body(layers, ppc)
+    for k, sign in ((0, -1), (1, 1)):
+        if found[k] is not None and hair_over_shoulder(layers, body, chin, found[k], sign, ppc):
+            how[k] = "under hair"                # the older search may know better
+        elif found[k] is not None and bare_beside_hair(layers, body, chin, found[k], sign, ppc):
+            how[k] = "beside hair"
     for k, sign in ((0, -1), (1, 1)):
         if found[k] is None:                     # hidden by hair: the neck's edge at the height of the side that shows
             y = found[1 - k][1]

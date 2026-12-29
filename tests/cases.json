@@ -1,0 +1,12 @@
+{
+ "collar-beside-hair": {"person": "p1", "necklace": "collar-silver-white", "protects": "both ends where hair covers the neck corner (R205)"},
+ "pendant-front": {"person": "p1", "necklace": "pendant-wood", "protects": "chain ends and a pendant in the middle"},
+ "collar-turned": {"person": "p2", "necklace": "collar", "protects": "centre and tilt of a collar on a turned body"},
+ "tall-collar-turned": {"person": "p2", "necklace": "diamond-necklace-02", "protects": "upper rows and right way up on a turned body (R202-R204)"},
+ "tall-collar-front": {"person": "p3", "necklace": "diamond-necklace-02", "protects": "upper rows of a tall collar from the front (R204)"},
+ "pearls-front": {"person": "p3", "necklace": "pearls-white", "protects": "a loop without pendant"},
+ "beads-front": {"person": "p5", "necklace": "black-beads-cream", "protects": "dark beads, a small bead must not vanish"},
+ "collar-leaning": {"person": "p7", "necklace": "collar", "protects": "a body leaning far forward keeps the flat placement"},
+ "pendant-turned": {"person": "p4", "necklace": "silver-blue-pendant", "protects": "a thin chain and pendant beside hair"},
+ "drops-turned": {"person": "p6", "necklace": "diamond-necklace", "protects": "a collar of drops on a turned body (R201)"}
+}

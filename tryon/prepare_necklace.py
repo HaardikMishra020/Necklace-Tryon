@@ -20,6 +20,7 @@ from collar3d import upright
 cv2.setNumThreads(1)
 f32 = np.float32
 WORK, GRID = 1800, 360          # longest side for the colour work, and for finding the path
+PAD = 20                        # empty margin on that grid: wide enough that closing small breaks cannot seal it where the necklace touches the photo's edge
 STIFF = 0.085                   # a band wider than this share of the whole piece keeps its own shape
 EVEN = 0.95                     # halves matching this well: the piece is even enough to find its middle by mirroring
 disc = lambda r: cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * int(r) + 1,) * 2)
@@ -213,7 +214,7 @@ def even_ends(alpha, shut, cost, a, b, k):
     if match < EVEN:
         return a, b
     rows, cols = np.indices(shut.shape)
-    place = lambda y, x: np.stack([(x - 6) / k, (y - 6) / k], -1) @ spin.T - (middle, 0)
+    place = lambda y, x: np.stack([(x - PAD) / k, (y - PAD) / k], -1) @ spin.T - (middle, 0)
     p, q = place(*a), place(*b)
     if np.hypot(p[0] + q[0], p[1] - q[1]) * k < 0.15 * GRID:
         return a, b
@@ -227,7 +228,7 @@ def follow(alpha):
     """The line the necklace hangs along, left end to right end, and whether the photo shows a closed loop."""
     k = GRID / max(alpha.shape)
     solid = (fit(alpha, k) > 70).astype(np.uint8)
-    solid = cv2.copyMakeBorder(solid, 6, 6, 6, 6, cv2.BORDER_CONSTANT)
+    solid = cv2.copyMakeBorder(solid, PAD, PAD, PAD, PAD, cv2.BORDER_CONSTANT)
     h, w = solid.shape
     ys, xs = np.nonzero(solid)
     if len(ys) < 60:
@@ -238,7 +239,8 @@ def follow(alpha):
         shut = cv2.morphologyEx(solid, cv2.MORPH_CLOSE, disc(r)) if r else solid
         count, labels, stats, middle = cv2.connectedComponentsWithStats(1 - shut, connectivity=4)
         outside = labels[0, 0]
-        inner = [i for i in range(1, count) if i != outside and stats[i, 4] > 0.12 * box]
+        # the loop's opening starts near the top of the piece; one that starts lower is a hole in the pendant
+        inner = [i for i in range(1, count) if i != outside and stats[i, 4] > 0.12 * box and stats[i, 1] - ys.min() < 0.3 * np.ptp(ys)]
         if inner:
             i = max(inner, key=lambda j: stats[j, 4])
             hole = labels == i
@@ -262,13 +264,25 @@ def follow(alpha):
         a, b = even_ends(alpha, shut, cost, a, b, k)
         centre = None
     path = walk(cost, a, b)
+    if hole is None and (shut[path[:, 1].astype(int), path[:, 0].astype(int)] == 0).sum() > 0.05 * GRID:
+        # the way jumped the gap between the two ends: look again, keeping to the piece itself
+        count, labels, stats, _ = cv2.connectedComponentsWithStats(shut)
+        biggest = 1 + int(np.argmax(stats[1:, 4]))
+        if solid[labels == biggest].sum() > 0.95 * solid.sum():
+            shut = (labels == biggest).astype(np.uint8)
+            cost = np.where(shut > 0, cost, 1e5)
+            rows, cols = np.nonzero(shut)
+            start = int(np.argmin(rows + 0.001 * cols))
+            a = np.unravel_index(np.argmax(reach((rows[start], cols[start]))), shut.shape)
+            b = np.unravel_index(np.argmax(reach(a)), shut.shape)
+            path = walk(cost, a, b)
     if arc(path)[-1] < 0.8 * np.ptp(xs):
         raise Unsure("the line through the necklace is too short to be right")
     if centre is None:
         centre = (path[0] + path[-1]) / 2 * 0.5 + path.mean(0) * 0.5
     if path[0][0] > path[-1][0]:
         path = path[::-1]
-    return (path - 6) / k, (centre - 6) / k, hole is not None
+    return (path - PAD) / k, (centre - PAD) / k, hole is not None
 
 
 def sides(alpha, p, centre, reach):
@@ -346,6 +360,9 @@ def understand(image, alpha):
     return info
 
 
+CUT_OFF = "the photo shows only the lowest part of the chain, so the pendant's real size cannot be told; use a photo that shows the whole chain"
+
+
 def check(info, alpha, line, image):
     """Reasons not to trust the reading."""
     h, w = alpha.shape
@@ -356,7 +373,9 @@ def check(info, alpha, line, image):
     on = cv2.remap(cv2.dilate(alpha, disc(max(3, info["band_px"]))), line[:, 0].astype(f32), line[:, 1].astype(f32), cv2.INTER_LINEAR) > 110
     if on.mean() < 0.9:
         bad.append(f"the line leaves the necklace for {1 - on.mean():.0%} of its length")
-    if solid[0].any() or solid[-1].any() or solid[:, 0].any() or solid[:, -1].any():
+    ends = line[[0, -1]]
+    cut = (np.minimum(ends, (w, h) - ends).min(1) < 0.03 * max(h, w)).all()          # a chain that only touches the edge on its way round is still whole
+    if (solid[0].any() or solid[-1].any() or solid[:, 0].any() or solid[:, -1].any()) and (cut or info["closed_loop"]):
         bad.append("the necklace runs out of the photo")
     low = line[:, 1].argmax() / len(line)
     if not 0.2 < low < 0.8:
@@ -366,6 +385,8 @@ def check(info, alpha, line, image):
     gap = np.linalg.norm(np.median(lab[solid], 0) - np.median(lab[ground], 0)) if ground.any() else 99
     if gap < 14:
         bad.append("the necklace and background are nearly the same colour; the edge may be wrong")
+    if info["kind"] == "flexible" and not info["closed_loop"] and cut and np.ptp(line[:, 0]) < 0.75 * info["width_px"]:
+        bad.append(CUT_OFF)
     return bad
 
 
@@ -438,7 +459,7 @@ def analyse(path, out):
             image, alpha = np.rot90(image, turns).copy(), np.rot90(alpha, turns).copy()
             info = understand(image, alpha)
             info["turned"] = turns * 90
-    serious = [w for w in info["warnings"] if "covers" in w or "leaves" in w]
+    serious = [w for w in info["warnings"] if "covers" in w or "leaves" in w or w == CUT_OFF]
     if not info["closed_loop"] and any("lowest point" in w for w in info["warnings"]):
         serious.append("it is not clear which way up this necklace goes; use a photo of it from the front, with its opening at the top")
     if serious:

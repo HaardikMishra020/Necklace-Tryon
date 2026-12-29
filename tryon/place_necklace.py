@@ -86,11 +86,17 @@ def rest(person, y):
     return line[near, 0].mean() if near.any() else np.interp(y, line[:, 1], line[:, 0])
 
 
+def past(person):
+    """How far each end runs on behind the neck, in cm. Ends from the older search lie lower on the neck and are hidden by hair: they run further."""
+    return [0.9 if "older search" in h else PAST_CM for h in person["hide_how"]]
+
+
 def place(info, person, length_cm):
     """Where the necklace's line goes on the photo, the matching source line, and the scale."""
     ppc = person["px_per_cm"]
     left, right = np.array(person["hide_left"], float), np.array(person["hide_right"], float)
-    a, b = left + (-0.3 * ppc, -PAST_CM * ppc), right + (0.3 * ppc, -PAST_CM * ppc)
+    on = past(person)
+    a, b = left + (-0.3 * ppc, -on[0] * ppc), right + (0.3 * ppc, -on[1] * ppc)
     line = np.array(info["line"], float)
     if info["kind"] == "stiff":
         if info["closed_loop"]:              # a full ring: only its front shows
@@ -107,7 +113,7 @@ def place(info, person, length_cm):
         return line, curve, scale
     whole = arc(line)[-1]
     cropped = any("runs out of the photo" in w for w in info["warnings"])
-    seen_cm = length_cm - BEHIND_CM + 2 * PAST_CM
+    seen_cm = length_cm - BEHIND_CM + sum(on)
     scale = (seen_cm if cropped else length_cm) * ppc / whole
     bar, share = None, 0.0
     if info["pendant"]:
@@ -164,10 +170,10 @@ def on_chest(info, person, person_folder, necklace_folder):
     curve = flat(*onto(line, share))
     # the ends seen in the photo are more exact than the 3D body's; on a turned body only the near one is in view
     turn, pull = np.degrees(np.arctan2(chest.x[2], chest.x[0])), []
-    for end, seen, far in ((curve[0], "hide_left", turn < 0), (curve[-1], "hide_right", turn > 0)):
+    for end, seen, far, how in ((curve[0], "hide_left", turn < 0, person["hide_how"][0]), (curve[-1], "hide_right", turn > 0, person["hide_how"][1])):
         gap = np.array(person[seen], float) - (0, PAST_CM * person["px_per_cm"]) - end
         gap *= min(1.0, 2.5 * person["px_per_cm"] / max(np.linalg.norm(gap), 1e-6))
-        pull.append(gap * (np.clip((15 - abs(turn)) / 10, 0, 1) if far else 1.0))
+        pull.append(gap * (np.clip((15 - abs(turn)) / 10, 0, 1) if far and not how.startswith("beside hair") else 1.0))      # a bare corner is in view, also on the far side
     bend = lambda u: np.clip(1 - 2 * u, 0, 1)[:, None] ** 2 * pull[0] + np.clip(2 * u - 1, 0, 1)[:, None] ** 2 * pull[1]
     return {"chest": chest, "onto": onto, "size": size, "said": {**said, "turn": round(float(turn))}, "line": line, "curve": curve + bend(share), "bend": bend,
             "scale": size * chest.focal / chest.o[2] * person["photo_width"] / chest.size[0]}

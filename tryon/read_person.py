@@ -20,7 +20,7 @@ from prepare_necklace import load
 MODELS = Path(__file__).resolve().parent / "models"
 CROP_CM = 22.0          # crop side = 3.46 x eye distance; assumes 6.36 cm between the pupils
 OUT_CM = 1.0            # the neck has turned into the shoulder once its edge has moved out this far
-READING = 3             # raise this when the reading changes: people saved with an older number are read again
+READING = 4             # raise this when the reading changes: people saved with an older number are read again
 WIDE_CM, ABOVE_CM = 33.0, 8.0      # the view the chain ends are looked for in, and how much of it lies above the chin
 LIMIT_CM = 5.5          # look for that turn at most this far below the narrowest part
 IRIS = (468, 473)
@@ -229,6 +229,20 @@ def detect(path, out):
             crop, x, y, size = cut(photo, (left[0] + right[0]) / 2, (left[1] + right[1]) / 2 - 0.275 * side, side)
             layers = segment(model, crop)
             left, right = ([p[0] - x, p[1] - y] for p in (left, right))
+            if "under hair" in how or "beside hair" in how:             # the corner search stops at the tip of hair lying over the shoulder: the older search looks behind it
+                try:
+                    older = neck_points(layers, face[152, :2] - (x, y), ppc)[0]
+                except SystemExit:
+                    older = (left, right)
+                ends = [left, right]
+                for k in (0, 1):
+                    if how[k] == "under hair":
+                        higher = ends[k][1] - older[k][1] > 0.5 * ppc
+                        ends[k], how[k] = (older[k], "under hair, older search") if higher else (ends[k], "corner")
+                    elif how[k] == "beside hair":
+                        aside, down = (older[k][0] - ends[k][0]) * (-1, 1)[k] / ppc, (older[k][1] - ends[k][1]) / ppc
+                        ends[k], how[k] = (older[k], "beside hair, older search") if 0 < aside < 1.2 and 0 < down < 1.2 else (ends[k], "corner")
+                left, right = ends
         for _ in range(0 if found else 3):      # first look under the chin, then re-centre on the neck itself
             crop, x, y, size = cut(photo, cx, top, side)
             layers = segment(model, crop)

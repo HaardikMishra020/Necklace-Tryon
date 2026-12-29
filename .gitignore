@@ -29,6 +29,11 @@
 !/trials-app/*.md
 !/trials-app/*.bat
 
+# the tests: code and numbers, no pictures
+!/tests/*.py
+!/tests/*.json
+!/tests/*.md
+
 # experiments: scripts, Kaggle cells and notes only
 !/experiments/**/*.py
 !/experiments/**/*.md
