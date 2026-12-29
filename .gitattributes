@@ -1,0 +1,6 @@
+* text=auto
+*.bat text eol=crlf
+*.onnx binary
+*.task binary
+*.tflite binary
+*.npy binary

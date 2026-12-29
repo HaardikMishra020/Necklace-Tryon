@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Try-on Trials</title>
+<style>
+:root{color-scheme:light dark;--line:#8884;--accent:#2f6fdf}
+body{font:14px/1.45 system-ui,sans-serif;margin:0 auto;max-width:1150px;padding:16px}
+h1{font-size:20px;margin:0 0 12px}h2{font-size:15px;margin:18px 0 8px}
+nav{display:flex;gap:6px;border-bottom:1px solid var(--line);padding-bottom:8px;flex-wrap:wrap}
+button{font:inherit;padding:6px 12px;border:1px solid var(--line);border-radius:6px;background:none;color:inherit;cursor:pointer}
+button.on,button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+fieldset{border:1px solid var(--line);border-radius:8px;margin:14px 0;padding:10px 12px}
+.row{display:flex;gap:12px;flex-wrap:wrap}
+label{display:flex;flex-direction:column;gap:3px;flex:1 1 150px;font-size:12px;margin:4px 0}
+input,select,textarea{font:inherit;padding:6px;border:1px solid var(--line);border-radius:6px;background:Canvas;color:CanvasText;min-width:0}
+textarea{min-height:56px;resize:vertical}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}
+.card{border:1px solid var(--line);border-radius:8px;padding:8px}
+.card img{width:100%;height:260px;object-fit:contain;cursor:zoom-in;background:#8881;border-radius:4px}
+.thumbs img{height:200px;max-width:100%;object-fit:contain;cursor:zoom-in;margin-right:8px}
+small{opacity:.75;display:block}
+table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--line);padding:6px;text-align:left}
+.badge,.tag{display:inline-block;border:1px solid var(--line);border-radius:10px;padding:0 8px;font-size:12px;margin:2px 4px 2px 0}
+.tag{cursor:pointer}
+.v-worked{background:#2e7d3226;border-color:#2e7d32}.v-partly{background:#b8860b26;border-color:#b8860b}.v-no{background:#c6282826;border-color:#c62828}
+.purpose{border-left:3px solid var(--accent);padding-left:8px;margin:6px 0}
+.group{margin:22px 0 4px;border-bottom:1px solid var(--line)}
+.bar{height:8px;background:var(--accent);border-radius:4px}
+#zoom{position:fixed;inset:0;background:#000d;display:none;place-items:center;cursor:zoom-out}
+#zoom img{max-width:96vw;max-height:96vh}
+</style>
+</head>
+<body>
+<h1>Try-on Trials</h1>
+<nav>
+  <button data-tab="new">New run</button>
+  <button data-tab="runs">All runs</button>
+  <button data-tab="compare">Compare</button>
+  <button data-tab="summary">Summary</button>
+  <button data-tab="composite">Composite</button>
+  <button data-tab="boxes">Boxes</button>
+  <button id="csv">Export CSV</button>
+</nav>
+<main id="main"></main>
+<div id="zoom"><img alt=""></div>
+<script src="/composite.js"></script>
+<script src="/boxes.js"></script>
+<script>
+const MODELS = ["FLUX.3 Image Klein","Qwen-Image-Edit-2511","FireRed-Image-Edit","FLUX.2 klein 9B","PCT-Net","GPSDiffusion","BiRefNet","Composite (real photo)","Other"];
+const SCORES = [["s_product","Product accuracy"],["s_face","Face / identity"],["s_body","Body, pose, background"],["s_real","Fit and realism"]];
+let DB = {cases:[],prompts:[],runs:[],composites:[],boxes:[]}, tab = "new", editing = null, filter = {test:"",verdict:"",tag:"",model:"",case:"",text:""}, grouped = true, compareCase = "";
+const VERDICTS = {"Worked":"v-worked","Partly":"v-partly","Did not work":"v-no","Baseline":""};
+const tagsOf = r => String(r.tags || "").split(",").map(t => t.trim().toLowerCase()).filter(Boolean);
+const uniq = list => [...new Set(list.filter(Boolean))];
+
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const find = (kind,id) => DB[kind].find(x => x.id == id) || {};
+const avg = r => { const v = SCORES.map(([k]) => +r[k]).filter(Boolean); return v.length ? v.reduce((a,b)=>a+b)/v.length : null; };
+const img = (f,alt) => f ? `<img src="/images/${esc(f)}" alt="${esc(alt)}" class="z">` : "";
+const opts = (list,sel) => list.map(([v,t]) => `<option value="${esc(v)}" ${String(v)===String(sel??"")?"selected":""}>${esc(t)}</option>`).join("");
+const caseName = id => find("cases",id).name || "(no case)";
+const promptName = id => id ? "P" + id : "(no prompt)";
+
+async function api(url, body){
+  const res = await fetch(url, body === undefined ? {} : {method:"POST", headers:{"X-App":"1"}, body});
+  const out = await res.json();
+  if(!res.ok) throw new Error(out.error);
+  return out;
+}
+const upload = async file => file ? (await api("/api/upload?name=" + encodeURIComponent(file.name), file)).file : "";
+const store = async (kind,rec) => (await api("/api/save/" + kind, JSON.stringify(rec))).id;
+async function load(){ DB = await api("/api/data"); render(); }
+
+function field(name,label,value,type="text",extra=""){
+  return `<label>${label}<input name="${name}" type="${type}" value="${esc(value)}" ${extra}></label>`;
+}
+
+function newRun(){
+  const last = DB.runs.at(-1) || {};
+  const r = editing ? find("runs",editing) : {date:new Date().toLocaleDateString("en-CA"), model:last.model, where:last.where,
+    case_id:last.case_id, prompt_id:last.prompt_id, resolution:last.resolution || "1K", steps:last.steps || 16};
+  return `<form id="f">
+  <h2>${editing ? "Edit run R" + editing : "New run"}</h2>
+  <fieldset><legend>What this run is for</legend>
+    <div class="row">
+      <label>Test name (runs with the same name are grouped)<input name="test" list="tests" value="${esc(r.test)}" placeholder="e.g. Seed variation"></label>
+      <label>Result<select name="verdict">${opts([["","Not judged yet"],...Object.keys(VERDICTS).map(v=>[v,v])], r.verdict)}</select></label>
+      ${field("tags","Tags (comma separated)",r.tags,"text",'placeholder="seed, klein, kaggle"')}
+    </div>
+    <datalist id="tests">${uniq(DB.runs.map(x=>x.test)).map(t=>`<option value="${esc(t)}">`).join("")}</datalist>
+    <div class="row">${field("tested","What was tested / changed",r.tested)}${field("outcome","What we found",r.outcome)}</div>
+  </fieldset>
+  <fieldset><legend>1. Test case (person + product)</legend>
+    <label>Test case<select name="case_id"><option value="">+ new test case</option>${opts(DB.cases.map(c=>[c.id,c.name]), r.case_id)}</select></label>
+    <div id="newcase"><div class="row">${field("case_name","Name","","text",'placeholder="e.g. Red jacket, standing pose"')}${field("product_type","Product type","")}${field("hard","Why it is hard","")}</div>
+    <div class="row">${field("person","Person photo","","file",'accept="image/png,image/jpeg,image/webp"')}${field("product","Product photo","","file",'accept="image/png,image/jpeg,image/webp"')}</div></div>
+    <div id="casepreview" class="thumbs"></div>
+  </fieldset>
+  <fieldset><legend>2. Prompt</legend>
+    <label>Saved prompt<select name="prompt_id"><option value="">+ new prompt</option>${opts(DB.prompts.map(p=>[p.id, "P"+p.id+": "+p.text.slice(0,90)]), r.prompt_id)}</select></label>
+    <label>Prompt text<textarea name="prompt_text"></textarea></label>
+    <div id="newprompt" class="row">${field("changed","What changed from the previous prompt","")}</div>
+    <label>Model's rewritten prompt (if shown)<textarea name="rewritten">${esc(r.rewritten)}</textarea></label>
+  </fieldset>
+  <fieldset><legend>3. Settings and output</legend>
+    <div class="row">
+      <label>Model<select name="model">${opts(MODELS.map(m=>[m,m]), r.model)}</select></label>
+      <label>Where run<select name="where">${opts(["HF Space","ComfyUI on g6e","Other"].map(m=>[m,m]), r.where)}</select></label>
+      ${field("date","Date",r.date,"date")}
+    </div>
+    <div class="row">${field("seed","Seed",r.seed)}${field("resolution","Resolution",r.resolution)}${field("steps","Steps",r.steps,"number")}${field("time_sec","Time (sec)",r.time_sec,"number",'step="any"')}</div>
+    <label>Output image ${r.output ? "(leave empty to keep the current one)" : ""}<input name="output" type="file" accept="image/png,image/jpeg,image/webp"></label>
+    <div class="thumbs">${img(r.output,"Current output")}</div>
+  </fieldset>
+  <fieldset><legend>4. Observations (1 = failed, 5 = no visible flaw)</legend>
+    <div class="row">${SCORES.map(([k,t]) => `<label>${t}<select name="${k}"><option value="">-</option>${opts([1,2,3,4,5].map(n=>[n,n]), r[k])}</select></label>`).join("")}
+      <label>Keep?<select name="keep">${opts([["",'-'],["Yes","Yes"],["Maybe","Maybe"],["No","No"]], r.keep)}</select></label></div>
+    <label>What went right / wrong<textarea name="notes">${esc(r.notes)}</textarea></label>
+    <label>What to try next<textarea name="next">${esc(r.next)}</textarea></label>
+  </fieldset>
+  <button class="primary" type="submit">Save run</button>
+  ${editing ? '<button type="button" id="cancel">Cancel</button>' : ""}
+  </form>`;
+}
+
+function wireForm(){
+  const f = $("#f");
+  const caseSync = () => {
+    const c = find("cases", f.case_id.value);
+    $("#newcase").hidden = !!c.id;
+    $("#casepreview").innerHTML = img(c.person,"Person") + img(c.product,"Product");
+  };
+  const promptSync = () => {
+    const p = find("prompts", f.prompt_id.value);
+    f.prompt_text.value = p.text || "";
+    f.prompt_text.readOnly = !!p.id;   // saved prompts stay fixed so old runs stay accurate
+    $("#newprompt").hidden = !!p.id;
+  };
+  f.case_id.onchange = caseSync; f.prompt_id.onchange = promptSync; caseSync(); promptSync();
+  if(editing) $("#cancel").onclick = () => { editing = null; tab = "runs"; render(); };
+  f.onsubmit = async e => {
+    e.preventDefault();
+    const button = f.querySelector(".primary");
+    const v = Object.fromEntries(new FormData(f));
+    const old = editing ? find("runs",editing) : {};
+    button.disabled = true;
+    try{
+      let case_id = v.case_id;
+      if(!case_id){
+        if(!v.case_name.trim()) throw new Error("Give the new test case a name.");
+        case_id = await store("cases", {name:v.case_name.trim(), product_type:v.product_type, hard:v.hard,
+          person:await upload(f.person.files[0]), product:await upload(f.product.files[0])});
+        f.case_id.add(new Option(v.case_name, case_id, true, true));  // no duplicate if a later step fails
+      }
+      let prompt_id = v.prompt_id;
+      if(!prompt_id && v.prompt_text.trim()){
+        prompt_id = await store("prompts", {text:v.prompt_text.trim(), changed:v.changed});
+        f.prompt_id.add(new Option("P"+prompt_id, prompt_id, true, true));
+      }
+      const run = {case_id:+case_id, prompt_id:+prompt_id || "", output: await upload(f.output.files[0]) || old.output || ""};
+      for(const k of ["test","verdict","tags","tested","outcome","date","model","where","seed","resolution","steps","time_sec","rewritten","keep","notes","next",...SCORES.map(s=>s[0])]) run[k] = v[k];
+      if(editing) run.id = editing;
+      const id = await store("runs", run);
+      editing = null; await load(); alert("Saved run R" + id);
+    }catch(err){ alert("Not saved: " + err.message); button.disabled = false; }
+  };
+}
+
+function card(r, actions){
+  const a = avg(r);
+  return `<div class="card">${img(r.output,"Output of R"+r.id) || "<small>No output image</small>"}
+    <b>R${r.id} · ${esc(r.test || r.model)}</b>
+    ${r.verdict ? `<div><span class="badge ${VERDICTS[r.verdict] || ""}">${esc(r.verdict)}</span></div>` : ""}
+    ${r.tested || r.outcome ? `<div class="purpose">${r.tested ? `<div><b>Tested:</b> ${esc(r.tested)}</div>` : ""}${r.outcome ? `<div><b>Found:</b> ${esc(r.outcome)}</div>` : ""}</div>` : ""}
+    <div>${tagsOf(r).map(t => `<span class="tag" data-tag="${esc(t)}">${esc(t)}</span>`).join("")}</div>
+    <small>${esc(r.model)}</small>
+    <small>${esc(caseName(r.case_id))} · ${promptName(r.prompt_id)} · ${esc(r.date)}</small>
+    <small>${esc(r.where)} · ${esc(r.resolution)} · ${esc(r.steps)} steps · seed ${esc(r.seed || "-")} · ${esc(r.time_sec || "-")} s</small>
+    <div>Average: <b>${a === null ? "-" : a.toFixed(1)}</b> ${r.keep ? "· Keep: " + esc(r.keep) : ""}</div>
+    <small>${SCORES.map(([k,t]) => t + " " + esc(r[k] || "-")).join(" · ")}</small>
+    ${r.notes ? `<div>${esc(r.notes)}</div>` : ""}${r.next ? `<div><i>Next: ${esc(r.next)}</i></div>` : ""}
+    ${actions ? `<p><button data-edit="${r.id}">Edit</button> <button data-del="${r.id}">Delete</button></p>` : ""}</div>`;
+}
+
+function matching(){
+  const words = filter.text.toLowerCase().split(/\s+/).filter(Boolean);
+  return DB.runs.filter(r => {
+    const all = ["R"+r.id, r.test, r.tested, r.outcome, r.tags, r.notes, r.next, r.model, caseName(r.case_id)].join(" ").toLowerCase();
+    return (!filter.test || r.test === filter.test) && (!filter.verdict || r.verdict === filter.verdict)
+      && (!filter.tag || tagsOf(r).includes(filter.tag)) && (!filter.model || r.model === filter.model)
+      && (!filter.case || r.case_id == filter.case) && words.every(w => all.includes(w));
+  });
+}
+function runList(){
+  const list = matching();
+  const count = `<small>${list.length} of ${DB.runs.length} runs</small>`;
+  if(!list.length) return count + "<p>No runs match.</p>";
+  if(!grouped) return count + `<div class="grid">${[...list].reverse().map(r=>card(r,true)).join("")}</div>`;
+  // Tests in the order they were first run, so the page reads as the story of the work.
+  const groups = new Map();
+  list.forEach(r => { const k = r.test || "Not labelled"; if(!groups.has(k)) groups.set(k, []); groups.get(k).push(r); });
+  return count + [...groups].map(([name,rs]) => `<h2 class="group">${esc(name)} <small>${rs.map(r=>"R"+r.id).join(", ")}</small></h2>
+    <div class="grid">${rs.map(r=>card(r,true)).join("")}</div>`).join("");
+}
+function runs(){
+  const pick = (id,label,key,values) => `<label>${label}<select data-f="${key}" id="${id}"><option value="">All</option>${opts(values, filter[key])}</select></label>`;
+  const same = v => v.map(x=>[x,x]);
+  return `<div class="row">
+    <label>Search<input id="fs" value="${esc(filter.text)}" placeholder="e.g. seed, pendant, R12"></label>
+    ${pick("ft","Test","test",same(uniq(DB.runs.map(r=>r.test))))}
+    ${pick("fv","Result","verdict",same(Object.keys(VERDICTS)))}
+    ${pick("fg","Tag","tag",same(uniq(DB.runs.flatMap(tagsOf)).sort()))}
+    ${pick("fm","Model","model",same(MODELS))}
+    ${pick("fc","Test case","case",DB.cases.map(c=>[c.id,c.name]))}</div>
+    <p><label style="flex-direction:row;align-items:center;display:inline-flex"><input type="checkbox" id="grp" ${grouped?"checked":""}> Group by test</label>
+    <button id="clear">Clear filters</button></p>
+    <div id="list">${runList()}</div>`;
+}
+
+function compare(){
+  if(!find("cases",compareCase).id) compareCase = DB.cases[0]?.id || "";
+  const c = find("cases",compareCase);
+  if(!c.id) return "<p>Add a run first.</p>";
+  const list = DB.runs.filter(r => r.case_id == c.id).sort((a,b) => (avg(b) ?? 0) - (avg(a) ?? 0));
+  const used = [...new Set(list.map(r=>r.prompt_id).filter(Boolean))];
+  return `<label>Test case<select id="cc">${opts(DB.cases.map(x=>[x.id,x.name]), c.id)}</select></label>
+    <small>${esc(c.product_type)} ${c.hard ? "· Hard because: " + esc(c.hard) : ""}</small>
+    <h2>Inputs</h2><div class="thumbs">${img(c.person,"Person")}${img(c.product,"Product")}</div>
+    <h2>Outputs, best first</h2><div class="grid">${list.map(r=>card(r,false)).join("") || "No runs for this case."}</div>
+    <h2>Prompts used</h2>${used.map(id => { const p = find("prompts",id); return `<p><b>P${id}</b> ${esc(p.text)}${p.changed ? `<small>Changed: ${esc(p.changed)}</small>` : ""}</p>`; }).join("")}`;
+}
+
+function group(title, key, label){
+  const g = {};
+  DB.runs.forEach(r => { if(avg(r) !== null) (g[key(r)] ||= []).push(r); });
+  const mean = a => a.reduce((x,y)=>x+y,0)/a.length;
+  const rows = Object.entries(g).map(([k,list]) => ({k, n:list.length, m:mean(list.map(avg)),
+    parts:SCORES.map(([s]) => { const v = list.map(r=>+r[s]).filter(Boolean); return v.length ? mean(v).toFixed(1) : "-"; })})).sort((a,b)=>b.m-a.m);
+  return `<h2>${title}</h2><table><tr><th>${label}</th><th>Scored runs</th><th>Average</th><th style="width:25%"></th>${SCORES.map(([,t])=>`<th>${t}</th>`).join("")}</tr>
+    ${rows.map(x => `<tr><td>${esc(x.k)}</td><td>${x.n}</td><td>${x.m.toFixed(2)}</td><td><div class="bar" style="width:${x.m*20}%"></div></td>${x.parts.map(p=>`<td>${p}</td>`).join("")}</tr>`).join("")}</table>`;
+}
+const summary = () => `<p>${DB.runs.length} runs, ${DB.cases.length} test cases, ${DB.prompts.length} prompts. Compare averages only across the same test cases, and treat a few runs as a hint.</p>`
+  + group("By model", r=>r.model, "Model") + group("By prompt", r=>promptName(r.prompt_id), "Prompt") + group("By test case", r=>caseName(r.case_id), "Test case");
+
+function exportCsv(){
+  const head = ["run","test","what_was_tested","result","what_was_found","tags","date","test_case","model","where","prompt_id","prompt","seed","resolution","steps","time_sec",...SCORES.map(s=>s[1]),"average","keep","notes","next","rewritten_prompt","output_file"];
+  const rows = DB.runs.map(r => [r.id,r.test,r.tested,r.verdict,r.outcome,r.tags,r.date,caseName(r.case_id),r.model,r.where,r.prompt_id,find("prompts",r.prompt_id).text,r.seed,r.resolution,r.steps,r.time_sec,...SCORES.map(s=>r[s[0]]),avg(r)?.toFixed(2),r.keep,r.notes,r.next,r.rewritten,r.output]);
+  // A leading quote stops spreadsheet apps from running text as a formula.
+  const cell = v => { let s = String(v ?? ""); if(/^[=+\-@]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g,'""') + '"'; };
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["\ufeff" + [head,...rows].map(r=>r.map(cell).join(",")).join("\r\n")], {type:"text/csv"}));
+  a.download = "tryon-trials.csv"; a.click();
+}
+
+function render(){
+  document.querySelectorAll("[data-tab]").forEach(b => b.classList.toggle("on", b.dataset.tab === tab));
+  $("#main").innerHTML = {new:newRun, runs, compare, summary, composite:compositeView, boxes:boxesView}[tab]();
+  if(tab === "new") wireForm();
+  if(tab === "composite") wireComposite();
+  if(tab === "boxes") wireBoxes();
+}
+
+document.addEventListener("click", async e => {
+  const t = e.target;
+  if(t.dataset.tab){ tab = t.dataset.tab; editing = null; render(); }
+  else if(t.id === "csv") exportCsv();
+  else if(t.classList.contains("z")){ $("#zoom img").src = t.src; $("#zoom").style.display = "grid"; }
+  else if(t.closest("#zoom")) $("#zoom").style.display = "none";
+  else if(t.dataset.tag){ filter.tag = t.dataset.tag; tab = "runs"; render(); }
+  else if(t.id === "clear"){ for(const k in filter) filter[k] = ""; render(); }
+  else if(t.dataset.edit){ editing = +t.dataset.edit; tab = "new"; render(); scrollTo(0,0); }
+  else if(t.dataset.del && confirm("Delete run R" + t.dataset.del + "? This cannot be undone.")){
+    await api("/api/delete", JSON.stringify({id:+t.dataset.del})); load();
+  }
+});
+document.addEventListener("change", e => {
+  if(e.target.dataset.f){ filter[e.target.dataset.f] = e.target.value; render(); }
+  if(e.target.id === "grp"){ grouped = e.target.checked; render(); }
+  if(e.target.id === "cc"){ compareCase = e.target.value; render(); }
+});
+// Only the list is redrawn while typing, so the search box keeps the cursor.
+document.addEventListener("input", e => { if(e.target.id === "fs"){ filter.text = e.target.value; $("#list").innerHTML = runList(); } });
+load();
+</script>
+</body>
+</html>

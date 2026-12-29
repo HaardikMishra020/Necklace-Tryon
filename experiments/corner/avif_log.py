@@ -1,0 +1,4 @@
+import sys, shutil, uuid
+sys.path.insert(0, "trials-app"); import server
+name = uuid.uuid4().hex[:12] + ".jpg"; shutil.copy("experiments/worn/sheet.jpg", server.IMAGES / name)
+print("R%d" % server.save("runs", dict(prompt_id="", seed="", steps="", time_sec="", rewritten="", keep="", next="", s_product="", s_face="", s_body="", s_real="", case_id=25, output=name, date="2026-12-29", model="Composite (real photo)", where="Other", resolution="other", test="Reading AVIF photos, tested outside the app", tested="Pillow opens what OpenCV cannot", outcome="All 7 AVIF photos open; colours, transparency and sideways photos come out right; a broken file is refused", verdict="Worked", tags="avif,test-only", notes="Code only, the picture just shows the photos. Pillow is already installed with AVIF support. The 3 JPG files still go through OpenCV as before.")))

@@ -1,0 +1,17 @@
+{
+ "id": "haardikmishra20/tryon-runner",
+ "title": "tryon-runner",
+ "code_file": "tryon-runner.ipynb",
+ "language": "python",
+ "kernel_type": "notebook",
+ "is_private": true,
+ "enable_gpu": true,
+ "enable_internet": true,
+ "machine_shape": "NvidiaTeslaT4",
+ "dataset_sources": [
+  "haardikmishra20/r3-image-pair"
+ ],
+ "competition_sources": [],
+ "kernel_sources": [],
+ "model_sources": []
+}

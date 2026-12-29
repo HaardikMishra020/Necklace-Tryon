@@ -1,0 +1,49 @@
+# Allow list: everything is left out unless a line below lets it in.
+# So photos, results, databases, zips and private addresses cannot slip in by accident.
+*
+!*/
+
+# the project
+!/.gitignore
+!/.gitattributes
+!/README.md
+!/FINDINGS.md
+
+# the try-on app, with the models it needs to run
+!/tryon/*.py
+!/tryon/*.md
+!/tryon/*.bat
+!/tryon/requirements.txt
+!/tryon/body_faces.npy
+!/tryon/page/*.html
+!/tryon/klein/*.py
+!/tryon/klein/*.ipynb
+!/tryon/models/*.onnx
+!/tryon/models/*.task
+!/tryon/models/*.tflite
+
+# the trials app: code only, no data or backups
+!/trials-app/*.py
+!/trials-app/*.js
+!/trials-app/*.html
+!/trials-app/*.md
+!/trials-app/*.bat
+
+# experiments: scripts, Kaggle cells and notes only
+!/experiments/**/*.py
+!/experiments/**/*.md
+!/experiments/**/*.ipynb
+!/experiments/**/requirements.txt
+!/experiments/kaggle/remote/kernel-metadata.json
+
+# never, whatever the lines above say
+.venv/
+__pycache__/
+/experiments/cutout-test/lib/
+/tryon/old-versions/
+/tryon-data/
+/trials-app/data/
+/trials-app/backups/
+.env
+kaggle.json
+kaggle-link.json
