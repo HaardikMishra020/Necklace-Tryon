@@ -99,7 +99,7 @@ button:disabled{opacity:.45;cursor:default}
   <h2>Try it on</h2>
   <form id="try" class="controls" style="border:0;padding:0">
     <label class="field">Photo of one person, neck visible<input type="file" id="person" accept="image/jpeg,image/png,image/webp,image/avif"></label>
-    <label class="field length">Chain length in cm<input type="number" id="length" min="30" max="90" step="1" placeholder="38"></label>
+    <label class="field length">Chain length in cm<input type="number" id="length" min="30" max="90" step="1" placeholder="45"></label>
     <button id="go">Try on</button>
   </form>
   <p class="note" id="trynote" role="status" style="margin-bottom:14px"></p>
@@ -120,6 +120,7 @@ function refresh() {
   $("prepare").disabled = working || !$("product").files.length || !$("name").value.trim();
   $("remove").hidden = !one; $("remove").disabled = working; $("remove").textContent = one ? `Delete ${words(one.name)}` : "";
   $("try").classList.toggle("nolength", !one || one.kind !== "flexible");
+  $("length").placeholder = can("body") ? 45 : 38;
 }
 async function load(select) {
   necklaces = await (await fetch("/api/necklaces")).json();
@@ -211,7 +212,7 @@ $("try").onsubmit = async e => {
 let link = {linked: false};
 const can = task => link.ready && link.tasks.includes(task);
 function showLink(now) {
-  link = now; const box = $("gpu");
+  link = now; refresh(); const box = $("gpu");
   box.className = "gpu " + (now.ready ? "on" : now.linked ? "wait" : "");
   $("gpunow").textContent = "Kaggle GPU: " + (now.ready ? "ready" : now.linked ? "not ready" : "not connected");
   const text = now.error || now.text || "Without it, the necklace is placed with this computer's own reading of the body.";

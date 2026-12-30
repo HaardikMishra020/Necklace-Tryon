@@ -21,7 +21,8 @@ from prepare_necklace import Unsure, arc, disc, normals, resample, smooth
 
 cv2.setNumThreads(1)
 f32 = np.float32
-LENGTH_CM = 38.0        # worn length of a chain when the shop gives none
+LENGTH_CM = 38.0        # worn length when the shop gives none: collars, and the older way for chains, which draws them too long
+CHAIN_CM = 45.0         # the same for chains and beads laid round the 3D body, where the length is true
 BEHIND_CM = 17.0        # the part of a chain that goes round the back of the neck
 PAST_CM = 0.3           # the curve runs this far past the neck outline, so the body hides its ends
 WIDE = 1.1              # a stiff collar is this much wider than the distance between the neck points
@@ -32,6 +33,7 @@ ROUGH_CM = 2.0          # a 3D chest that fits its smooth surface worse than thi
 TOO_LONG = 1.3          # a cut-off chain in the photo may be this much longer than what shows in front, before the typed pendant width is doubted
 STONE_CM = 0.4          # stones and beads are moved whole if the chain is at least this wide
 EVEN = 1.25             # how evenly a stiff piece is stretched to reach its ends: 1 all along, 2 mostly at the tips, which curled them
+LOOP = True             # with a 3D body, the whole piece is laid round it (loop3d.py); False: the older way with neck points
 LIGHT = 0.7             # how strongly the piece is relit from the direction found in the portrait
 
 
@@ -83,7 +85,7 @@ def hang(left, right, length, pendant_share, bar, links=160):
     return best
 
 
-def size_doubt(info, length_cm=LENGTH_CM):
+def size_doubt(info, length_cm=CHAIN_CM):
     """The typed pendant width and the chain in the photo can contradict each other. Says so, with a width that would fit, or returns None."""
     if not info.get("pendant_cm") or not info["pendant"]:
         return None
@@ -196,10 +198,26 @@ def layers_of(folder):
         return {k: saved[k].astype(f32) / 255 for k in saved.files}
 
 
-def room(person_folder, necklace_folder, length_cm=LENGTH_CM):
+def usual_length(info, person_folder):
+    """The length used when none is typed."""
+    return CHAIN_CM if LOOP and info["kind"] == "flexible" and (Path(person_folder) / "body.npz").exists() else LENGTH_CM
+
+
+def round_body(person_folder, necklace_folder, length_cm=None):
+    """The piece laid all the way round the 3D body (loop3d.py). None without a 3D body, or with LOOP = False: then the older way below is used."""
+    import loop3d                            # it uses this file too
+    length_cm = length_cm or usual_length(json.loads((Path(necklace_folder) / "necklace.json").read_text()), person_folder)
+    return loop3d.lay(person_folder, necklace_folder, length_cm) if LOOP else None
+
+
+def room(person_folder, necklace_folder, length_cm=None):
     """How many pixels down the working area must reach to hold the whole necklace and its shadow."""
     person = json.loads((Path(person_folder) / "person.json").read_text())
     info = json.loads((Path(necklace_folder) / "necklace.json").read_text())
+    length_cm = length_cm or usual_length(info, person_folder)
+    worn = round_body(person_folder, necklace_folder, length_cm)
+    if worn:
+        return int(np.ceil(worn[4]["lowest"] + person["px_per_cm"]))
     person, laid, *_ = settle(info, person, person_folder, necklace_folder, length_cm, cv2.imread(str(Path(person_folder) / "crop.png")), layers_of(person_folder))
     if laid:
         curve, scale = laid["curve"], laid["scale"]
@@ -488,17 +506,26 @@ def exposure(crop):
     return float(np.clip(np.percentile(lab[..., 0], 99) / 90, 0.72, 1.05))
 
 
-def wear(person_folder, necklace_folder, out, length_cm=LENGTH_CM, finish="model"):
+def wear(person_folder, necklace_folder, out, length_cm=None, finish="model"):
     """finish: "model" lights the piece with PCT-Net, "own" with the older calculations here, None only places it (no light, no shadow)."""
     person_folder, necklace_folder, out = Path(person_folder), Path(necklace_folder), Path(out)
     person = json.loads((person_folder / "person.json").read_text())
     info = json.loads((necklace_folder / "necklace.json").read_text())
+    length_cm = length_cm or usual_length(info, person_folder)
     crop = cv2.imread(str(person_folder / "crop.png")).astype(f32)
     layers = {k: v.astype(f32) / 255 for k, v in np.load(person_folder / "layers.npz").items()}
     ppc, side, tall = person["px_per_cm"], person["crop_px"], crop.shape[0]
-    person, laid, tails, chosen, hidden = settle(info, person, person_folder, necklace_folder, length_cm, crop.astype(np.uint8), layers)
-    colour, alpha, curve, grow, (whose, far) = draw(info, necklace_folder, person, length_cm, finish == "own", laid, tails)
     hair, body = in_front(crop.astype(np.uint8), layers, ppc)
+    worn = round_body(person_folder, necklace_folder, length_cm)
+    if worn:                                 # what is behind the neck is hidden already, so nothing is cut at neck points
+        colour, alpha, grow, line, said = worn
+        curve = np.vstack([[0, -9999], line[np.argsort(line[:, 0])], [side, -9999]])
+        laid, tails, hidden, whose, far = None, [None, None], None, np.full(alpha.shape, -1), np.zeros(0)
+        chosen = {"wrong": [False, False], "ways": ["3D body"] * 2, "moved_cm": [0, 0]}
+        body = np.maximum(body, (alpha > 0.02).astype(body.dtype))      # it may stand out above the shoulder's outline
+    else:
+        person, laid, tails, chosen, hidden = settle(info, person, person_folder, necklace_folder, length_cm, crop.astype(np.uint8), layers)
+        colour, alpha, curve, grow, (whose, far) = draw(info, necklace_folder, person, length_cm, finish == "own", laid, tails)
     # past the neck points the necklace has gone round the back
     row = np.interp(np.arange(side), [curve[0][0], curve[-1][0]], [curve[0][1], curve[-1][1]])
     above = np.clip((np.arange(tall)[:, None] - row[None] + 0.35 * ppc) / (0.15 * ppc), 0, 1)
@@ -575,8 +602,9 @@ def wear(person_folder, necklace_folder, out, length_cm=LENGTH_CM, finish="model
 
     ys, xs = np.nonzero(solid)
     middle = (person["hide_left"][0] + person["hide_right"][0]) / 2
-    report = {"kind": info["kind"], "material": info["material"], "scale": round(float(grow), 3), "body_turn_deg": person.get("body_turn_deg"), "on_3d_chest": laid and laid["said"], "finish": finish, "stones": len(far), "stones_at_the_edge": split,
+    report = {"kind": info["kind"], "material": info["material"], "scale": round(float(grow), 3), "body_turn_deg": person.get("body_turn_deg"), "on_3d_chest": laid and laid["said"], "round_3d_body": worn and said, "finish": finish, "stones": len(far), "stones_at_the_edge": split,
               "brightness": [round(before, 1), round(after, 1)],
+              "length_cm": length_cm,
               "width_cm": round(float(np.ptp(xs) / ppc), 1),
               "drop_cm": round(float((ys.max() - (person["hide_left"][1] + person["hide_right"][1]) / 2) / ppc), 1),
               "lowest_off_centre_cm": round(float((np.median(xs[ys > ys.max() - 0.3 * ppc]) - middle) / ppc), 1),
@@ -596,7 +624,7 @@ def wear(person_folder, necklace_folder, out, length_cm=LENGTH_CM, finish="model
     clear = (alpha * above * body > 0.5).sum()
     if solid.sum() < 0.6 * clear:
         report["warnings"].append("hair hides more than 40% of the necklace")
-    if not 3 < report["width_cm"] < 19:
+    if not 3 < report["width_cm"] < (24 if worn else 19):      # a tall collar on wide shoulders is up to 22 cm
         report["warnings"].append(f"unlikely width: {report['width_cm']} cm")
     out.mkdir(parents=True, exist_ok=True)
     cv2.imwrite(str(out / "result.png"), result)
