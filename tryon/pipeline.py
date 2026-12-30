@@ -85,6 +85,7 @@ def prepare(photo, name, pendant_mm=None):
                     raise CannotUse(f"not added, because {reason}") from None
             info = run(prepare_necklace.analyse, source, fresh, pendant_mm / 10 if pendant_mm else None)
         info["cut_out"] = cut
+        doubt = run(place_necklace.size_doubt, info)
         (fresh / "necklace.json").write_text(json.dumps(info, indent=1))
         final = NECKLACES / name
         shutil.rmtree(final, ignore_errors=True)
@@ -92,7 +93,7 @@ def prepare(photo, name, pendant_mm=None):
     finally:
         shutil.rmtree(fresh, ignore_errors=True)
     return {"name": name, "folder": str(final), "kind": info["kind"], "material": info["material"], "pendant": bool(info["pendant"]),
-            "cut_out": cut, "warnings": info["warnings"], "seconds": round(time.time() - began, 1)}
+            "cut_out": cut, "warnings": info["warnings"] + ([doubt] if doubt else []), "seconds": round(time.time() - began, 1)}
 
 
 def body(photo, person):

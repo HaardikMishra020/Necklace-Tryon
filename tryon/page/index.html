@@ -152,7 +152,7 @@ async function prepare(replace) {
   if (done.exists) { if (confirm(done.error + " Replace it?")) return prepare(true); return say("addnote", "Not added. Choose another name.", "bad"); }
   if (!done.ok) return say("addnote", done.error, "bad");
   $("add").reset(); await load(done.name);
-  const doubt = done.warnings.length ? ` Check it: ${done.warnings.join("; ")}.` : " Check that the cut-out above looks clean.";
+  const doubt = done.warnings.length ? ` Check it: ${done.warnings.join("; ")}${done.warnings.at(-1).includes("size looks wrong") ? "?" : "."}` : " Check that the cut-out above looks clean.";
   say("addnote", `Added ${words(done.name)}${done.cut_out.includes("Kaggle") ? ", cut out on Kaggle" : ""}.${doubt}`, done.warnings.length ? "bad" : "good");
 }
 $("remove").onclick = async () => {
@@ -204,7 +204,7 @@ $("try").onsubmit = async e => {
   photo.onpointermove = photo.onpointerdown = look; photo.onpointerleave = photo.onpointercancel = lookAway; img.draggable = false;
   lookAway(); setZoom(); show(false);
   $("save").href = result; $("save").download = `${one.name}.jpg`; $("after").hidden = false;
-  if (done.warnings.length) say("trynote", `Please check: ${done.warnings.join("; ")}.`, "bad");
+  if (done.warnings.length) say("trynote", `Please check: ${done.warnings.join("; ")}${done.warnings.at(-1).includes("size looks wrong") ? "?" : "."}`, "bad");
   else say("trynote", done.body === "Kaggle" ? "Placed with the 3D body from Kaggle." : "", "good");
 };
 // The GPU half of the demo runs in a Kaggle notebook; the photo goes there and back through this computer's program

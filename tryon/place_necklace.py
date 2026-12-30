@@ -15,6 +15,7 @@ import numpy as np
 import collar3d
 import light
 import longer
+import stones
 from prepare_necklace import Unsure, arc, disc, normals, resample, smooth
 
 cv2.setNumThreads(1)
@@ -27,6 +28,8 @@ SIDE_TURN, END_BACK, CHEST = 48.0, 25.0, 11.0     # degrees a stiff piece turns 
 FRONT_CM = 5.5          # the throat hollow lies this far in front of the neck's middle; 0 switches the body-turn correction off
 FREE_LEAN = 45.0        # a body leaning further than this holds the pendant free of the chest
 ROUGH_CM = 2.0          # a 3D chest that fits its smooth surface worse than this is not used for stiff pieces
+TOO_LONG = 1.3          # a cut-off chain in the photo may be this much longer than what shows in front, before the typed pendant width is doubted
+STONE_CM = 0.4          # stones and beads are moved whole if the chain is at least this wide
 LIGHT = 0.7             # how strongly the piece is relit from the direction found in the portrait
 
 
@@ -76,6 +79,21 @@ def hang(left, right, length, pendant_share, bar, links=160):
     if best is None:
         raise Unsure("the hanging curve could not be calculated")
     return best
+
+
+def size_doubt(info, length_cm=LENGTH_CM):
+    """The typed pendant width and the chain in the photo can contradict each other. Says so, with a width that would fit, or returns None."""
+    if not info.get("pendant_cm") or not info["pendant"]:
+        return None
+    line, band = np.array(info["line"], float), info["band_px"]
+    chain, front = arc(line)[-1] * info["pendant_cm"] / info["pendant_px"], length_cm - BEHIND_CM
+    cut = not info["closed_loop"] and min(line[0, 1], line[-1, 1]) < band           # the photo ends before the chain does: it shows the front only
+    if chain <= (TOO_LONG * front if cut else 1.1 * length_cm):
+        return None
+    fits = info["pendant_cm"] * 10 * (front if cut else length_cm) / chain
+    return (f"the size looks wrong: with a pendant {info['pendant_cm'] * 10:.0f} mm wide, the chain in the photo is {chain:.0f} cm long, but "
+            + (f"only about {front:.0f} cm of a {length_cm:.0f} cm necklace shows in front" if cut else f"the whole necklace is {length_cm:.0f} cm")
+            + f"; about {fits:.0f} mm would fit. Was the pendant's height typed instead of its width, or is the chain longer")
 
 
 def rest(person, y):
@@ -203,7 +221,10 @@ def draw(info, folder, person, length_cm, relit=True, laid=None):
     grow = max(scale, 1e-6)
     scale /= k
     line = line * k
-    if info.get("pendant_cm") and info["pendant"]:
+    round_parts = None
+    if info["kind"] == "flexible" and info["band_px"] * k * scale >= STONE_CM * person["px_per_cm"]:
+        round_parts = stones.made_of(product[..., 3], resample(line, 600), info["pendant"], info["band_px"] * k)[0]
+    if info.get("pendant_cm") and info["pendant"] and round_parts is None:
         i, j = info["pendant"]
         have = arc(line)[-1] * scale
         short = max(arc(curve)[-1] / 2 - have * min((i + j) / 2, 1 - (i + j) / 2), 0) / scale       # what the shorter side lacks
@@ -267,6 +288,33 @@ def draw(info, folder, person, length_cm, relit=True, laid=None):
         low = np.array([np.interp(anchor_d, dst_s, dst[:, 0]), dst[:, 1].max()])
         hold = np.array([np.interp(anchor_s, src_s, src[:, 0]), np.interp(anchor_s, src_s, src[:, 1])])
         base[solid] = low + (pix[solid] - hold) * scale
+    whose, far = np.full(len(pix), -1), np.zeros(0)
+    if round_parts is not None:              # stones and beads stay whole: each is moved and turned in one piece
+        band = info["band_px"] * k
+        mine = stones.owner(pix, round_parts)
+        size = np.maximum(np.bincount(mine, minlength=len(round_parts)), 1)
+        fixed = np.bincount(mine, solid | (np.abs(d) > 1.2 * band), len(round_parts)) > 0.5 * size if info["pendant"] else np.zeros(len(round_parts), bool)
+        edge = (xs == 0) | (ys == 0) | (xs == alpha.shape[1] - 1) | (ys == alpha.shape[0] - 1)
+        torn = np.bincount(mine, edge, len(round_parts)) > 0.2 * band
+        even = smooth(line, 900 * band / arc(line)[-1], 900)                 # the traced line zigzags from stone to stone
+        even_s = arc(even)
+        start = even_s[((src[np.abs(src_s - anchor_s).argmin()] - even) ** 2).sum(-1).argmin()]
+        def to(t):
+            t = anchor_d + np.asarray(t)
+            m = [np.c_[np.interp(t, dst_s, c[:, 0]), np.interp(t, dst_s, c[:, 1])] for c in (dst, dst_t, dst_n)]
+            return m[0] + m[1] * (t - np.clip(t, 0, dst_s[-1]))[:, None], m[1], m[2]
+        which, put, turn, far = stones.lay(round_parts, fixed, torn, even, even_s, normals(even, centre), start, to, (anchor_d, dst_s[-1] - anchor_d), scale,
+                                           (lambda c: low + (c - hold) * scale) if info["pendant"] else None)
+        order = np.argsort(mine, kind="stable")
+        first = np.searchsorted(mine[order], np.arange(len(round_parts) + 1))
+        own = [order[first[w]:first[w + 1]] for w in which]
+        rest_of_it = np.flatnonzero(fixed[mine])
+        take = np.r_[rest_of_it, np.concatenate(own)].astype(int)
+        whose = np.r_[np.full(len(rest_of_it), -1), np.repeat(np.arange(len(which)), [len(o) for o in own])]
+        q, a = (pix[take] - round_parts[mine[take], :2]) * scale, turn[whose]
+        rigid = put[whose] + np.c_[q[:, 0] * np.cos(a) - q[:, 1] * np.sin(a), q[:, 0] * np.sin(a) + q[:, 1] * np.cos(a)]
+        base = np.where((whose >= 0)[:, None], rigid, low + (pix[take] - hold) * scale if info["pendant"] else rigid)
+        pix, ys, xs, near, s, d, h, tilt, back, v, out, lift, solid = (m[take] for m in (pix, ys, xs, near, s, d, h, tilt, back, v, out, lift, solid))
     away = np.zeros(len(pix), bool)
     if laid:                                 # every point goes to its place on the 3D chest, and through the camera
         chest = laid["chest"]
@@ -302,7 +350,7 @@ def draw(info, folder, person, length_cm, relit=True, laid=None):
     # nearest surface wins; sides that the photo never saw are filled with the piece's own darkened colour
     big, high = side * 2, tall * 2
     nearest = np.full(high * big, -1e9, f32)
-    canvas, cover = np.zeros((high * big, 3), f32), np.zeros(high * big, f32)
+    canvas, cover, stone = np.zeros((high * big, 3), f32), np.zeros(high * big, f32), np.full(high * big, -1)
     turned = info["kind"] == "stiff"
     for level in ((1.0, 0.75, 0.5, 0.25, 0.0) if turned else (1.0,)):
         q = (base + lift * (h * level)[:, None]) * 2
@@ -319,11 +367,11 @@ def draw(info, folder, person, length_cm, relit=True, laid=None):
             win = depth[ok] - 0.01 * (dx + dy) >= nearest[cell]
             ok, cell = ok[win], cell[win]
             nearest[cell] = depth[ok] - 0.01 * (dx + dy)
-            canvas[cell], cover[cell] = rgb[ok] * dim, 1.0
+            canvas[cell], cover[cell], stone[cell] = rgb[ok] * dim, 1.0, whose[ok]
     canvas, cover = canvas.reshape(high, big, 3), cover.reshape(high, big)
     small = lambda m: cv2.resize(m, (side, tall), interpolation=cv2.INTER_AREA)
     a = small(cover)
-    return small(canvas * cover[..., None]) / np.maximum(a, 1e-3)[..., None], a, curve, grow
+    return small(canvas * cover[..., None]) / np.maximum(a, 1e-3)[..., None], a, curve, grow, (stone.reshape(high, big)[1::2, 1::2], far)
 
 
 def in_front(crop, layers, ppc):
@@ -360,11 +408,14 @@ def wear(person_folder, necklace_folder, out, length_cm=LENGTH_CM, finish="model
     layers = {k: v.astype(f32) / 255 for k, v in np.load(person_folder / "layers.npz").items()}
     ppc, side, tall = person["px_per_cm"], person["crop_px"], crop.shape[0]
     laid = on_chest(info, person, person_folder, necklace_folder)
-    colour, alpha, curve, grow = draw(info, necklace_folder, person, length_cm, finish == "own", laid)
+    colour, alpha, curve, grow, (whose, far) = draw(info, necklace_folder, person, length_cm, finish == "own", laid)
     hair, body = in_front(crop.astype(np.uint8), layers, ppc)
     # past the neck points the necklace has gone round the back
     row = np.interp(np.arange(side), [curve[0][0], curve[-1][0]], [curve[0][1], curve[-1][1]])
     above = np.clip((np.arange(tall)[:, None] - row[None] + 0.35 * ppc) / (0.15 * ppc), 0, 1)
+    split = 0
+    if len(far):
+        above, split = stones.whole(above, (1 - hair) * body, alpha, whose, far)
     seen = (alpha * (1 - hair) * body * above).astype(f32)
     link = cv2.dilate((seen > 0.4).astype(np.uint8), disc(0.12 * ppc))
     cv2.polylines(link, [curve.astype(np.int32)], False, 1, int(0.2 * ppc))    # what touches the necklace's line belongs to it
@@ -425,12 +476,14 @@ def wear(person_folder, necklace_folder, out, length_cm=LENGTH_CM, finish="model
 
     ys, xs = np.nonzero(solid)
     middle = (person["hide_left"][0] + person["hide_right"][0]) / 2
-    report = {"kind": info["kind"], "material": info["material"], "scale": round(float(grow), 3), "body_turn_deg": person.get("body_turn_deg"), "on_3d_chest": laid and laid["said"], "finish": finish,
+    report = {"kind": info["kind"], "material": info["material"], "scale": round(float(grow), 3), "body_turn_deg": person.get("body_turn_deg"), "on_3d_chest": laid and laid["said"], "finish": finish, "stones": len(far), "stones_at_the_edge": split,
               "brightness": [round(before, 1), round(after, 1)],
               "width_cm": round(float(np.ptp(xs) / ppc), 1),
               "drop_cm": round(float((ys.max() - (person["hide_left"][1] + person["hide_right"][1]) / 2) / ppc), 1),
               "lowest_off_centre_cm": round(float((np.median(xs[ys > ys.max() - 0.3 * ppc]) - middle) / ppc), 1),
               "warnings": info["warnings"] + person["notes"]}
+    if size_doubt(info, length_cm):
+        report["warnings"].append(size_doubt(info, length_cm))
     if grow > 1.15:
         report["warnings"].append("the product photo is too small for this portrait; it will look soft")
     if ys.max() > tall - 3:
