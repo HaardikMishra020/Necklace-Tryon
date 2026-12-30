@@ -50,7 +50,7 @@ def prepared():
     return sorted(p.parent.name for p in NECKLACES.glob("*/necklace.json"))
 
 
-def prepare(photo, name):
+def prepare(photo, name, pendant_mm=None):
     """Cut out (on Kaggle), trace, classify and give depth to a necklace. Replaces an earlier one only if this one succeeds.
 
     A photo that already has a transparent background keeps its own cut-out and needs no Kaggle.
@@ -74,7 +74,7 @@ def prepare(photo, name):
                     gpu_cutout.cut_out(image, source)
                 except kaggle_link.NoAnswer as reason:      # no weaker cut-out in its place: a necklace is prepared once and used often
                     raise CannotUse(f"not added, because {reason}") from None
-            info = run(prepare_necklace.analyse, source, fresh)
+            info = run(prepare_necklace.analyse, source, fresh, pendant_mm / 10 if pendant_mm else None)
         info["cut_out"] = cut
         (fresh / "necklace.json").write_text(json.dumps(info, indent=1))
         final = NECKLACES / name

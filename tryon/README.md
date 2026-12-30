@@ -59,8 +59,9 @@ Necklaces are saved in `tryon-data/necklaces/NAME` (look at `check.jpg`), result
 - **Stiff necklaces with a 3D body:** `collar3d.py` lays the piece on the 3D chest and looks through the photo's camera, so it turns and narrows with the body. Bodies leaning over 45 degrees, and people without a 3D body, get the older flat placement. The files before this are in `old-versions/2026-12-29-before-collar-3d`.
 - **Tall collars:** `collar3d.py` rests a tall collar on the front of the neck, so its upper rows stay visible; the chin is not counted as neck, and low collars are not moved.
 - **Hair at the neck ends:** where hair lies over the shoulder, or touches it beside a bare corner, `neck_ends.py` says so and `read_person.py` uses the older search for that end. Made on one person; needs more photos.
-- **Pendants that were refused:** `prepare_necklace.py` no longer takes a chain touching the photo's edge, or the hole in a pendant, for the necklace's loop. A photo showing only the lowest part of a chain is refused, because the pendant's size cannot be known.
+- **Pendants that were refused:** `prepare_necklace.py` no longer takes a chain touching the photo's edge, or the hole in a pendant, for the necklace's loop. A photo showing only the lowest part of a chain is refused unless the pendant's width is typed.
 - **Going back to before these three:** the older files are in `old-versions/2026-12-30-before-hair-ends`.
+- **Pendant width:** when the product photo cuts the chain off, type the pendant's width in mm while adding the necklace. Its size then stays fixed at every chain length, and `longer.py` continues the chain by repeating its own links. Without a width, the size is a guess or the photo is refused. The older files are in `old-versions/2026-12-30-before-pendant-width`.
 - **Before any change:** run `python tests/run.py full`; see `tests/README.md`.
 - **Going back to before the clean-up:** the older files and the older gold pendant are in `old-versions/2026-12-29-before-shadow-clean-up`.
 - **Going back to the older cut-outs:** copy a necklace's folder from `tryon-data/necklaces-old-cutouts-2026-12-29` over the one in `tryon-data/necklaces`.

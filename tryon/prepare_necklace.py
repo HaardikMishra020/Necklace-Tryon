@@ -360,7 +360,7 @@ def understand(image, alpha):
     return info
 
 
-CUT_OFF = "the photo shows only the lowest part of the chain, so the pendant's real size cannot be told; use a photo that shows the whole chain"
+CUT_OFF = "the photo shows only the lowest part of the chain, so the pendant's real size cannot be told; type the pendant's width, or use a photo that shows the whole chain"
 
 
 def check(info, alpha, line, image):
@@ -376,7 +376,7 @@ def check(info, alpha, line, image):
     ends = line[[0, -1]]
     cut = (np.minimum(ends, (w, h) - ends).min(1) < 0.03 * max(h, w)).all()          # a chain that only touches the edge on its way round is still whole
     if (solid[0].any() or solid[-1].any() or solid[:, 0].any() or solid[:, -1].any()) and (cut or info["closed_loop"]):
-        bad.append("the necklace runs out of the photo")
+        bad.append("the necklace runs out of the photo" + ("; type the pendant's width when adding it, or its size will be a guess" if info["pendant"] and not info["closed_loop"] else ""))
     low = line[:, 1].argmax() / len(line)
     if not 0.2 < low < 0.8:
         bad.append("the lowest point is not near the middle; the photo may be sideways or upside down")
@@ -444,7 +444,7 @@ def relief(image, alpha, band, balls, dark):
     return cv2.GaussianBlur(height.astype(f32), (0, 0), max(0.8, 0.012 * band)) * solid
 
 
-def analyse(path, out):
+def analyse(path, out, pendant_cm=None):
     image, alpha = read(path)
     if alpha is None:
         alpha, cleaned = cut_out(image), "own cut-out"
@@ -459,6 +459,12 @@ def analyse(path, out):
             image, alpha = np.rot90(image, turns).copy(), np.rot90(alpha, turns).copy()
             info = understand(image, alpha)
             info["turned"] = turns * 90
+    if pendant_cm:
+        if not info["pendant"]:
+            raise Unsure("no pendant was found on this necklace; leave its width empty")
+        import longer
+        info["pendant_cm"], info["pendant_px"] = pendant_cm, longer.pendant_px(alpha, np.array(info["line"], float), info["pendant"], info["band_px"])
+        info["warnings"] = [w for w in info["warnings"] if w != CUT_OFF and "runs out of the photo" not in w]      # the size is known now, and the chain can be continued
     serious = [w for w in info["warnings"] if "covers" in w or "leaves" in w or w == CUT_OFF]
     if not info["closed_loop"] and any("lowest point" in w for w in info["warnings"]):
         serious.append("it is not clear which way up this necklace goes; use a photo of it from the front, with its opening at the top")

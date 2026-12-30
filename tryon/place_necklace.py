@@ -14,6 +14,7 @@ import numpy as np
 
 import collar3d
 import light
+import longer
 from prepare_necklace import Unsure, arc, disc, normals, resample, smooth
 
 cv2.setNumThreads(1)
@@ -115,6 +116,8 @@ def place(info, person, length_cm):
     cropped = any("runs out of the photo" in w for w in info["warnings"])
     seen_cm = length_cm - BEHIND_CM + sum(on)
     scale = (seen_cm if cropped else length_cm) * ppc / whole
+    if info.get("pendant_cm") and info["pendant"]:         # its real width is known: the chain's length no longer changes the pendant
+        scale = info["pendant_cm"] * ppc / info["pendant_px"]
     bar, share = None, 0.0
     if info["pendant"]:
         fine = resample(line, 300)
@@ -200,6 +203,16 @@ def draw(info, folder, person, length_cm, relit=True, laid=None):
     grow = max(scale, 1e-6)
     scale /= k
     line = line * k
+    if info.get("pendant_cm") and info["pendant"]:
+        i, j = info["pendant"]
+        have = arc(line)[-1] * scale
+        short = max(arc(curve)[-1] / 2 - have * min((i + j) / 2, 1 - (i + j) / 2), 0) / scale       # what the shorter side lacks
+        if short > 0:
+            more = longer.lengthen(product, height, line, info["pendant"], info["band_px"] * k, short + 1.5 * person["px_per_cm"] / scale)
+            if more is None:
+                raise Unsure("the photo shows too little of the chain to continue it")
+            product, height, line, share, moved = more
+            info = {**info, "pendant": share, "centre": ((np.array(info["centre"]) * k + moved) / k).tolist()}
     colour, alpha = product[..., :3].astype(f32), product[..., 3]
     # bleed the piece's own colour under its soft edge, so no background shows
     core = (alpha > 235).astype(f32)

@@ -157,7 +157,15 @@ class Handler(BaseHTTPRequestHandler):
                 name = pipeline.short_name(ask.get("name", ""))
                 if name in pipeline.prepared() and ask.get("replace") != "1":
                     raise FileExistsError(name)
-                done = pipeline.prepare(file, name)
+                wide = None
+                if ask.get("pendant"):
+                    try:
+                        wide = float(ask["pendant"])
+                    except ValueError:
+                        wide = 0
+                    if not 3 <= wide <= 120:
+                        raise CannotUse("the pendant's width must be between 3 and 120 mm")
+                done = pipeline.prepare(file, name, wide)
                 return {k: done[k] for k in ("name", "kind", "material", "pendant", "cut_out", "warnings", "seconds")}
             if path == "/api/tryon":
                 length = None

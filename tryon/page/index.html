@@ -85,6 +85,7 @@ button:disabled{opacity:.45;cursor:default}
     <h2 style="margin:0">Add a necklace</h2>
     <label class="field">Photo of the necklace on its own, on a plain background<input type="file" id="product" accept="image/jpeg,image/png,image/webp,image/avif"></label>
     <label class="field">Name<input type="text" id="name" maxlength="40" autocomplete="off"></label>
+    <label class="field">Pendant width in mm, if the photo cuts the chain off<input type="number" id="wide" min="3" max="120" step="any" placeholder="From the shop page"></label>
     <p class="hint" id="addhint"></p>
     <button id="prepare">Add necklace</button>
     <p class="note" id="addnote" role="status"></p>
@@ -142,7 +143,7 @@ async function send(url, file, note, text) {
 }
 async function prepare(replace) {
   const file = $("product").files[0], name = $("name").value.trim();
-  const done = await send(`/api/necklaces?name=${encodeURIComponent(name)}${replace ? "&replace=1" : ""}`, file, "addnote", can("cutout") ? "Cutting out the necklace on Kaggle and preparing it…" : "Preparing the necklace…");
+  const done = await send(`/api/necklaces?name=${encodeURIComponent(name)}${replace ? "&replace=1" : ""}${$("wide").value ? `&pendant=${encodeURIComponent($("wide").value)}` : ""}`, file, "addnote", can("cutout") ? "Cutting out the necklace on Kaggle and preparing it…" : "Preparing the necklace…");
   if (done.exists) { if (confirm(done.error + " Replace it?")) return prepare(true); return say("addnote", "Not added. Choose another name.", "bad"); }
   if (!done.ok) return say("addnote", done.error, "bad");
   $("add").reset(); await load(done.name);
