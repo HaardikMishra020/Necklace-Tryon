@@ -21,8 +21,6 @@
 !/tryon/models/*.onnx
 !/tryon/models/*.task
 !/tryon/models/*.tflite
-# trained on photos for non-commercial research: must not be passed on
-/tryon/models/neck_points.onnx
 
 # the trials app: code only, no data or backups
 !/trials-app/*.py

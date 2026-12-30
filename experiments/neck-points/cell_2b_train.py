@@ -1,4 +1,8 @@
 # NECK POINTS, CELL 2b: train on the portraits AND the fashion photos, and tell the model how low the chain hangs, so it knows the choker spot and the resting spot.
+# Datasets (both for NON-COMMERCIAL RESEARCH only; the photos may not be passed on):
+#   CelebAMask-HQ, 1,656 portraits            https://github.com/switchablenorms/CelebAMask-HQ
+#   DeepFashion-MultiModal, 2,378 photos      https://github.com/yumingj/DeepFashion-MultiModal
+# Starts from DINOv2-Small (facebook/dinov2-small). This cell made tryon/models/neck_points.onnx (by way of to_onnx.py). See README.md.
 # Before running: attach BOTH private datasets (train-pack.zip and deepfashion-pack-2.zip) with Add Input. Settings: GPU T4, Internet on.
 # The photos are for non-commercial research only: keep the notebook and datasets private; the trained model is a trial and must not go into a product.
 import os, re, json, math, random, time, zipfile, zlib, collections

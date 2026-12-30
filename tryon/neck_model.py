@@ -1,6 +1,7 @@
 """Where a necklace goes behind the neck, read by a small trained model (DINOv2-Small, trained on Kaggle; R232, R233).
 
-Trial only: its training photos are for non-commercial research, so the model must not go into a product.
+Non-commercial use only: trained on CelebAMask-HQ and DeepFashion-MultiModal, both for non-commercial research, so the model must not go into a
+product. How it was made: experiments/neck-points/README.md.
 """
 from pathlib import Path
 

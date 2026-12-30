@@ -1,4 +1,5 @@
 # NECK POINTS, CELL 2 of 3: train two small models to point at where a necklace goes behind a bare neck, and keep the better one.
+# Dataset: CelebAMask-HQ, 1,656 portraits, for non-commercial research only: https://github.com/switchablenorms/CelebAMask-HQ. The app uses the later model from cell_2b_train.py.
 # Before running: upload train-pack.zip as a PRIVATE Kaggle dataset and attach it (Add Input). Settings: GPU T4, Internet on.
 # The photos are for non-commercial research only, so the trained model is a trial and must not go into a product.
 import os, io, json, glob, math, random, time, zipfile, zlib
