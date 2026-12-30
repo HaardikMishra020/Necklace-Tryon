@@ -22,6 +22,9 @@ h2{font-size:17px;font-weight:600;margin:0 0 12px}
 main{display:grid;grid-template-columns:minmax(300px,400px) minmax(0,1fr);gap:20px;padding:18px 28px 32px;align-items:start}
 section{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:20px}
 .shelf{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:10px;margin:0 0 20px;padding:0;border:0;max-height:52vh;overflow:auto}
+.remove{display:grid;gap:10px;margin:0 0 20px}
+.remove button.plain{border-color:var(--bad);color:var(--bad);padding:7px 14px;font-size:14px;white-space:normal;overflow-wrap:anywhere;text-align:left}
+.remove button[hidden]{display:none}
 .piece{position:relative;cursor:pointer;font-size:14px;line-height:1.3}
 .piece input{position:absolute;opacity:0}
 .piece img{display:block;width:100%;aspect-ratio:1;border-radius:8px;border:2px solid transparent;background:#e2e5e8}
@@ -81,6 +84,7 @@ button:disabled{opacity:.45;cursor:default}
 <section>
   <h2 id="pick">Pick a necklace</h2>
   <fieldset class="shelf" id="shelf" aria-labelledby="pick"></fieldset>
+  <div class="remove"><button type="button" class="plain" id="remove" hidden></button><p class="note" id="removenote" role="status"></p></div>
   <form id="add">
     <h2 style="margin:0">Add a necklace</h2>
     <label class="field">Photo of the necklace on its own, on a plain background<input type="file" id="product" accept="image/jpeg,image/png,image/webp,image/avif"></label>
@@ -114,6 +118,7 @@ function refresh() {
   const one = necklaces.find(n => n.name === picked);
   $("go").disabled = working || !one || !$("person").files.length;
   $("prepare").disabled = working || !$("product").files.length || !$("name").value.trim();
+  $("remove").hidden = !one; $("remove").disabled = working; $("remove").textContent = one ? `Delete ${words(one.name)}` : "";
   $("try").classList.toggle("nolength", !one || one.kind !== "flexible");
 }
 async function load(select) {
@@ -123,7 +128,7 @@ async function load(select) {
   $("shelf").replaceChildren(...necklaces.map(n => {
     const label = document.createElement("label"), input = document.createElement("input"), img = document.createElement("img"), span = document.createElement("span");
     label.className = "piece"; input.type = "radio"; input.name = "necklace"; input.value = n.name; input.checked = n.name === picked;
-    input.onchange = () => { picked = n.name; refresh(); };
+    input.onchange = () => { picked = n.name; say("removenote", ""); refresh(); };
     img.src = `/necklace/${n.name}.jpg?v=${n.version}`; img.alt = ""; span.textContent = words(n.name);
     label.append(input, img, span); return label;
   }));
@@ -150,6 +155,13 @@ async function prepare(replace) {
   const doubt = done.warnings.length ? ` Check it: ${done.warnings.join("; ")}.` : " Check that the cut-out above looks clean.";
   say("addnote", `Added ${words(done.name)}${done.cut_out.includes("Kaggle") ? ", cut out on Kaggle" : ""}.${doubt}`, done.warnings.length ? "bad" : "good");
 }
+$("remove").onclick = async () => {
+  const name = picked;
+  if (!name || !confirm(`Delete "${words(name)}"? This cannot be undone. Pictures you already made with it are kept.`)) return;
+  const done = await send(`/api/necklaces/delete?name=${encodeURIComponent(name)}`, null, "removenote", "Deleting…");
+  if (done.ok) await load();
+  say("removenote", done.ok ? `Deleted ${words(name)}.` : done.error, done.ok ? "good" : "bad");
+};
 function show(without) {
   const img = $("stage").querySelector("img"); if (!img) return;
   img.src = without ? original : result; img.alt = without ? "The original photo" : "The person wearing the necklace";

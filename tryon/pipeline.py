@@ -50,6 +50,15 @@ def prepared():
     return sorted(p.parent.name for p in NECKLACES.glob("*/necklace.json"))
 
 
+def delete(name):
+    """Remove a saved necklace for good. Pictures already made with it stay."""
+    if name not in prepared():               # only names from the list itself, so nothing outside the necklaces folder can be reached
+        raise CannotUse("this necklace is not saved here any more")
+    folder = NECKLACES / name
+    (folder / "necklace.json").unlink()      # first, so that a half deleted necklace is never offered
+    shutil.rmtree(folder)
+
+
 def prepare(photo, name, pendant_mm=None):
     """Cut out (on Kaggle), trace, classify and give depth to a necklace. Replaces an earlier one only if this one succeeds.
 

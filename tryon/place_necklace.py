@@ -381,7 +381,7 @@ def wear(person_folder, necklace_folder, out, length_cm=LENGTH_CM, finish="model
 
     before = float(cv2.cvtColor(np.clip(colour, 0, 255).astype(f32) / 255, cv2.COLOR_BGR2LAB)[..., 0][solid].mean())
     if finish == "model":
-        colour = light.match(colour, crop, seen, solid)
+        colour = light.shade(light.match(colour, crop, seen, solid), crop, layers["skin"] * (1 - hair), solid, ppc)
     else:
         # colour: keep the piece's own colour, only match its brightness to the photo
         lab = cv2.cvtColor(np.clip(colour, 0, 255) / 255, cv2.COLOR_BGR2LAB)

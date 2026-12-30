@@ -123,6 +123,10 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/kaggle":
             return self.reply(200, self.kaggle(photo))
         try:
+            if url.path == "/api/necklaces/delete":
+                with busy:                   # not while a necklace is being prepared or tried on
+                    pipeline.delete(ask.get("name", ""))
+                return self.reply(200, {"deleted": ask["name"]})
             if not photo:
                 raise CannotUse("choose a photo first")
             self.reply(200, self.work(url.path, ask, photo))

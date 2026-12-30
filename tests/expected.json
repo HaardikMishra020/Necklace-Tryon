@@ -36,8 +36,8 @@
  "tall-collar-turned": {
   "px_per_cm": 41.61,
   "left end": [
-   736.1,
-   1251.6
+   736.4,
+   1251.4
   ],
   "right end": [
    1135.0,
@@ -45,10 +45,10 @@
   ],
   "lowest point": [
    765.1,
-   1411.4
+   1411.3
   ],
   "width": 469.2,
-  "approved": "2026-12-29"
+  "approved": "2026-12-30"
  },
  "tall-collar-front": {
   "px_per_cm": 72.86,
@@ -61,17 +61,17 @@
    1988.1
   ],
   "lowest point": [
-   2572.0,
-   2298.2
+   2572.4,
+   2292.8
   ],
   "width": 774.2,
-  "approved": "2026-12-29"
+  "approved": "2026-12-30"
  },
  "collar-turned": {
   "px_per_cm": 41.61,
   "left end": [
-   754.2,
-   1238.1
+   752.2,
+   1237.5
   ],
   "right end": [
    1135.0,
@@ -81,8 +81,8 @@
    793.9,
    1592.1
   ],
-  "width": 492.4,
-  "approved": "2026-12-29"
+  "width": 493.7,
+  "approved": "2026-12-30"
  },
  "pearls-front": {
   "px_per_cm": 72.86,
@@ -99,7 +99,7 @@
    2572.1
   ],
   "width": 807.8,
-  "approved": "2026-12-29"
+  "approved": "2026-12-30"
  },
  "beads-front": {
   "px_per_cm": 76.28,
@@ -116,7 +116,7 @@
    2591.0
   ],
   "width": 806.6,
-  "approved": "2026-12-29"
+  "approved": "2026-12-30"
  },
  "collar-leaning": {
   "px_per_cm": 40.5,
@@ -133,7 +133,7 @@
    2702.4
   ],
   "width": 500.8,
-  "approved": "2026-12-29"
+  "approved": "2026-12-30"
  },
  "pendant-turned": {
   "px_per_cm": 43.66,
@@ -150,23 +150,23 @@
    2289.0
   ],
   "width": 497.2,
-  "approved": "2026-12-29"
+  "approved": "2026-12-30"
  },
  "drops-turned": {
   "px_per_cm": 10.35,
   "left end": [
-   352.7,
+   353.2,
    322.7
   ],
   "right end": [
-   447.6,
-   331.0
+   448.2,
+   330.0
   ],
   "lowest point": [
    408.7,
    397.0
   ],
-  "width": 120.1,
-  "approved": "2026-12-29"
+  "width": 118.2,
+  "approved": "2026-12-30"
  }
 }
