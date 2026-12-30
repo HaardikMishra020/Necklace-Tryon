@@ -29,11 +29,12 @@ def wait_for_memory():
     sys.exit(f"stopped: only {free} MB of memory is free; close something and run the tests again")
 
 
-def person(name, work):
+def person(name, work, necklace):
     """The person read by the code under test, with the saved 3D body, so Kaggle is not needed."""
-    folder, photo = work / name, next((BOX / "people" / name).glob("photo.*"))
+    way = [rp.by_model(json.loads((necklace / "necklace.json").read_text()), pl.LENGTH_CM)] if hasattr(rp, "by_model") else []     # a copy with two methods picks one by necklace
+    folder, photo = work / "-".join([name, *map(str, way)]), next((BOX / "people" / name).glob("photo.*"))
     if not folder.exists():
-        rp.detect(photo, folder)
+        rp.detect(photo, folder, *way)
         if body3d:
             shutil.copy(BOX / "people" / name / "body.npz", folder / "body.npz")
             body3d.add(pn.load(photo), folder)
@@ -132,7 +133,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         for n in names:
             began = time.time(); c, was = cases[n], expected.get(n)
-            necklace = BOX / "necklaces" / c["necklace"]; folder, photo = person(c["person"], Path(tmp)); new = positions(folder, necklace); off = compare(new, was) if was else {}
+            necklace = BOX / "necklaces" / c["necklace"]; folder, photo = person(c["person"], Path(tmp), necklace); new = positions(folder, necklace); off = compare(new, was) if was else {}
             if args.what == "full":
                 full, seen = draw(folder, photo, necklace, Path(tmp), n); to = out / n; to.mkdir(parents=True, exist_ok=True)
                 cv2.imwrite(str(to / "full.png"), full); cv2.imwrite(str(to / "seen.png"), seen); (to / "positions.json").write_text(json.dumps(new))

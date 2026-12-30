@@ -194,7 +194,7 @@ def on_chest(info, person, person_folder, necklace_folder):
     for end, seen, far, how in ((curve[0], "hide_left", turn < 0, person["hide_how"][0]), (curve[-1], "hide_right", turn > 0, person["hide_how"][1])):
         gap = np.array(person[seen], float) - (0, PAST_CM * person["px_per_cm"]) - end
         gap *= min(1.0, 2.5 * person["px_per_cm"] / max(np.linalg.norm(gap), 1e-6))
-        pull.append(gap * (np.clip((15 - abs(turn)) / 10, 0, 1) if far and not how.startswith("beside hair") else 1.0))      # a bare corner is in view, also on the far side
+        pull.append(gap * (np.clip((15 - abs(turn)) / 10, 0, 1) if far and not how.startswith(("beside hair", "model")) else 1.0))      # a bare corner is in view, also on the far side
     bend = lambda u: np.clip(1 - 2 * u, 0, 1)[:, None] ** 2 * pull[0] + np.clip(2 * u - 1, 0, 1)[:, None] ** 2 * pull[1]
     return {"chest": chest, "onto": onto, "size": size, "said": {**said, "turn": round(float(turn))}, "line": line, "curve": curve + bend(share), "bend": bend,
             "scale": size * chest.focal / chest.o[2] * person["photo_width"] / chest.size[0]}

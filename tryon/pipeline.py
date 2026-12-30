@@ -123,11 +123,16 @@ def try_on(person_photo, name, length_cm=None):
     if prepare_necklace.load(person_photo) is None:
         raise CannotUse("this file is not a picture that can be read")
     key = hashlib.sha256(person_photo.read_bytes()).hexdigest()[:12]
-    person = PEOPLE / key
+    way = read_person.by_model(json.loads((NECKLACES / name / "necklace.json").read_text()), length_cm or place_necklace.LENGTH_CM)
+    person = PEOPLE / (key + ("-model" if way else "-rules"))        # the two ways of finding the neck ends are kept apart
     saved = person / "person.json"               # the same photo is only analysed once
     if not (person / "layers.npz").exists() or json.loads(saved.read_text()).get("reading") != read_person.READING:
-        run(read_person.detect, person_photo, person)
+        run(read_person.detect, person_photo, person, way)
+    for known in (PEOPLE / key, PEOPLE / f"{key}-model", PEOPLE / f"{key}-rules"):      # a 3D body need not be asked for twice
+        if (known / "body.npz").exists() and not (person / "body.npz").exists():
+            shutil.copy(known / "body.npz", person)
     where, notes = body(person_photo, person)
+    notes = [n for n in json.loads(saved.read_text())["notes"] if n.startswith("the neck is hard")] + notes
     read = time.time()
     out = RESULTS / f"{time.strftime('%Y%m%d-%H%M%S')}-{key[:6]}-{name}"
     length = [length_cm] if length_cm else []
