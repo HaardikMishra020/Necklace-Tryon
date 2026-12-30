@@ -14,6 +14,7 @@ import kaggle_link
 import read_person
 
 MIDDLE = [*range(2852, 2856), *range(5681, 5715)]        # surface points on the middle line of the chest: the same on every body
+NECK = (3343, 1596)                                      # the neck-shoulder corners, picture left and right: the same on every body
 SHOULDERS, HIPS = (67, 68), (9, 10)                      # joints
 BIGGEST = 2000          # the photo is sent at most this large
 
@@ -56,11 +57,19 @@ def chest(body, width, at):
     return flat[np.argsort(flat[:, 1])], float(np.degrees(np.arccos(np.clip(-up[1] / np.linalg.norm(up), -1, 1))))
 
 
+def corners(body, width, at):
+    """The 3D body's two neck corners in the working area's pixels, picture left first."""
+    w, h = body["size"]
+    points = body["pred_vertices"][list(NECK)] + body["pred_cam_t"]
+    return (points[:, :2] / points[:, 2:] * body["focal"] + (w / 2, h / 2)) * width / w - at
+
+
 def add(photo, folder):
     """Put a saved 3D body into person.json, for place_necklace."""
     folder = Path(folder)
     person = json.loads((folder / "person.json").read_text())
     with np.load(folder / "body.npz", allow_pickle=False) as body:
         line, lean = chest(body, photo.shape[1], person["crop_at"])
+        person["corners"] = np.round(corners(body, photo.shape[1], person["crop_at"]), 1).tolist()
     person.update(photo_width=photo.shape[1], chest_line=np.round(line, 1).tolist(), lean_deg=round(lean, 1))
     (folder / "person.json").write_text(json.dumps(person, indent=1))

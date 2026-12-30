@@ -13,6 +13,7 @@ import cv2
 import numpy as np
 
 import collar3d
+import ends
 import light
 import longer
 import stones
@@ -30,6 +31,7 @@ FREE_LEAN = 45.0        # a body leaning further than this holds the pendant fre
 ROUGH_CM = 2.0          # a 3D chest that fits its smooth surface worse than this is not used for stiff pieces
 TOO_LONG = 1.3          # a cut-off chain in the photo may be this much longer than what shows in front, before the typed pendant width is doubted
 STONE_CM = 0.4          # stones and beads are moved whole if the chain is at least this wide
+EVEN = 1.25             # how evenly a stiff piece is stretched to reach its ends: 1 all along, 2 mostly at the tips, which curled them
 LIGHT = 0.7             # how strongly the piece is relit from the direction found in the portrait
 
 
@@ -160,11 +162,45 @@ def place(info, person, length_cm):
     return line, curve, scale
 
 
+KNOWN = {}               # the last chest and piece: the same ones are asked for several times
+
+
+def settle(info, person, person_folder, necklace_folder, length_cm, crop, layers):
+    """Picks both neck ends for this piece and says how the piece goes on behind them (ends.py). Returns the person, the laid piece, the tails and doubts."""
+    alpha = cv2.imread(str(Path(necklace_folder) / "product.png"), cv2.IMREAD_UNCHANGED)[..., 3]
+    stiff, ppc = info["kind"] == "stiff", person["px_per_cm"]
+    hidden = ends.hides(*in_front(crop, layers, ppc))
+    thick = info["band_px"] / 2
+    real = ends.real_ends(info, alpha) if stiff else [{"share": 0.0, "reach": [-thick, thick]} for _ in (0, 1)]      # a chain's curve is only what shows
+    laid_out = {}
+
+    def lay_out(now, moves):
+        laid = on_chest(info, now, person_folder, necklace_folder, moves)
+        laid_out["laid"] = laid
+        if laid:
+            return laid["curve"], laid["scale"], laid["alone"], laid["ends"]
+        moved = {**now, "hide_left": (np.array(now["hide_left"]) + moves[0]).tolist(), "hide_right": (np.array(now["hide_right"]) + moves[1]).tolist()}
+        laid_out["person"] = moved
+        line, curve, scale = place(info, moved, length_cm)
+        return resample(curve, 201), scale, [False, False], real
+    person, moves, wrong, ways = ends.choose(person, lay_out, hidden, not stiff)
+    curve, scale, alone, real = lay_out(person, moves)
+    laid = laid_out["laid"]
+    if not laid:
+        person = laid_out["person"]
+    return person, laid, ends.tails(hidden, curve, real, scale, ppc, alone), {"wrong": wrong, "ways": ways, "moved_cm": [round(float(np.linalg.norm(m)) / ppc, 1) for m in moves]}, hidden
+
+
+def layers_of(folder):
+    with np.load(Path(folder) / "layers.npz") as saved:
+        return {k: saved[k].astype(f32) / 255 for k in saved.files}
+
+
 def room(person_folder, necklace_folder, length_cm=LENGTH_CM):
     """How many pixels down the working area must reach to hold the whole necklace and its shadow."""
     person = json.loads((Path(person_folder) / "person.json").read_text())
     info = json.loads((Path(necklace_folder) / "necklace.json").read_text())
-    laid = on_chest(info, person, person_folder, necklace_folder)
+    person, laid, *_ = settle(info, person, person_folder, necklace_folder, length_cm, cv2.imread(str(Path(person_folder) / "crop.png")), layers_of(person_folder))
     if laid:
         curve, scale = laid["curve"], laid["scale"]
     else:
@@ -174,33 +210,47 @@ def room(person_folder, necklace_folder, length_cm=LENGTH_CM):
     return int(np.ceil(curve[:, 1].max() + max(below, 0) * scale + person["px_per_cm"]))
 
 
-def on_chest(info, person, person_folder, necklace_folder):
+def on_chest(info, person, person_folder, necklace_folder, moves=(0, 0)):
     """For a stiff piece and a person with a 3D body: the chest, and how the piece lies on it. None otherwise."""
     file = Path(person_folder) / "body.npz"
     if info["kind"] != "stiff" or info["closed_loop"] or not file.exists() or person.get("photo_width") is None or person.get("lean_deg", 0) > FREE_LEAN:
         return None
     with np.load(file, allow_pickle=False) as z:
-        chest = collar3d.Chest({k: z[k] for k in z.files}, np.load(Path(collar3d.__file__).parent / "body_faces.npy"))
+        key = z["pred_cam_t"].tobytes() + str(necklace_folder).encode() + (Path(necklace_folder) / "product.png").read_bytes()      # a new necklace may have an old name
+        if KNOWN.get("key") != key:
+            KNOWN.clear()
+            KNOWN.update(key=key, chest=collar3d.Chest({k: z[k] for k in z.files}, np.load(Path(collar3d.__file__).parent / "body_faces.npy")))
+    chest = KNOWN["chest"]
     if chest.miss > ROUGH_CM / 100:
         return None
     alpha = cv2.imread(str(Path(necklace_folder) / "product.png"), cv2.IMREAD_UNCHANGED)[..., 3]
     line = resample(np.array(info["line"], float), 201)
-    onto, size, said = collar3d.lay(info, line, alpha, chest, WIDE)
+    if "laid" not in KNOWN:
+        KNOWN["laid"] = collar3d.lay(info, line, alpha, chest, WIDE)
+    onto, size, said = KNOWN["laid"]
     share = arc(line) / arc(line)[-1]
     flat = lambda x, y, lift=0.0: chest.picture(chest.point(x, y, lift)[0], person["photo_width"], person["crop_at"])
     curve = flat(*onto(line, share))
     # the ends seen in the photo are more exact than the 3D body's; on a turned body only the near one is in view
     turn, pull = np.degrees(np.arctan2(chest.x[2], chest.x[0])), []
-    for end, seen, far, how in ((curve[0], "hide_left", turn < 0, person["hide_how"][0]), (curve[-1], "hide_right", turn > 0, person["hide_how"][1])):
+    alone = [bool(turn < -15), bool(turn > 15)]
+    # the piece's end is where it goes over the shoulder; what follows is behind it and must not be pulled into view
+    if "real" not in KNOWN:
+        KNOWN["real"] = ends.real_ends(info, alpha)
+    real = [e if alone[k] else ends.over(curve, e, k) for k, e in enumerate(KNOWN["real"])]
+    first = [0.0 if alone[k] else e["share"] for k, e in enumerate(real)]
+    at_end = [np.array([np.interp(u, share, curve[:, 0]), np.interp(u, share, curve[:, 1])]) for u in (first[0], 1 - first[1])]
+    for end, seen, far, how in ((at_end[0], "hide_left", turn < 0, person["hide_how"][0]), (at_end[1], "hide_right", turn > 0, person["hide_how"][1])):
         gap = np.array(person[seen], float) - (0, PAST_CM * person["px_per_cm"]) - end
         gap *= min(1.0, 2.5 * person["px_per_cm"] / max(np.linalg.norm(gap), 1e-6))
         pull.append(gap * (np.clip((15 - abs(turn)) / 10, 0, 1) if far and not how.startswith(("beside hair", "model")) else 1.0))      # a bare corner is in view, also on the far side
-    bend = lambda u: np.clip(1 - 2 * u, 0, 1)[:, None] ** 2 * pull[0] + np.clip(2 * u - 1, 0, 1)[:, None] ** 2 * pull[1]
-    return {"chest": chest, "onto": onto, "size": size, "said": {**said, "turn": round(float(turn))}, "line": line, "curve": curve + bend(share), "bend": bend,
+    pull = [p + m for p, m in zip(pull, moves)]
+    bend = lambda u: np.clip((0.5 - u) / (0.5 - first[0]), 0, 1)[:, None] ** EVEN * pull[0] + np.clip((u - 0.5) / (0.5 - first[1]), 0, 1)[:, None] ** EVEN * pull[1]
+    return {"chest": chest, "onto": onto, "size": size, "said": {**said, "turn": round(float(turn))}, "line": line, "curve": curve + bend(share), "bend": bend, "alone": alone, "ends": real,
             "scale": size * chest.focal / chest.o[2] * person["photo_width"] / chest.size[0]}
 
 
-def draw(info, folder, person, length_cm, relit=True, laid=None):
+def draw(info, folder, person, length_cm, relit=True, laid=None, tails=(None, None)):
     """The necklace turned to follow the neck: colour, opacity (crop size) and its line."""
     product = cv2.imread(str(folder / "product.png"), cv2.IMREAD_UNCHANGED)
     height = cv2.imread(str(folder / "height.png"), cv2.IMREAD_UNCHANGED).astype(f32) * info["height_unit"]
@@ -328,6 +378,41 @@ def draw(info, folder, person, length_cm, relit=True, laid=None):
         at_body = np.clip(np.round(base).astype(int), 0, (side - 1, tall - 1))
         base = base + laid["bend"](share)
         away = (spot[:, 2] > chest.distance(person["photo_width"], person["crop_at"], side, tall)[at_body[:, 1], at_body[:, 0]] + 0.012) | (face[:, 2] > 0)
+    joint = np.zeros(len(pix), bool)
+    if info["kind"] == "stiff":              # the piece goes on, made of its own last part, until it is hidden
+        ppc_ = person["px_per_cm"]
+        share, keep, add, by = s / src_s[-1], np.ones(len(s), bool), [], []
+        for side_, t in enumerate(tails):
+            if t is None:
+                continue
+            inside = (share if side_ == 0 else 1 - share) - t["share"]
+            keep &= inside >= 0
+            strip = np.clip(np.round((d / k - t["reach"][0]) / max(t["reach"][1] - t["reach"][0], 1e-6) * (ends.STRIPS - 1)), 0, ends.STRIPS - 1).astype(int)
+            keep &= (share if side_ == 0 else 1 - share) >= t["cut"][strip]            # already behind the neck: nothing comes out on the other side
+            part = np.clip(info["band_px"] * k * 0.8 / src_s[-1], 0.04, 0.12)
+            copy = np.flatnonzero((inside >= 0) & (inside < part))
+            long = part * src_s[-1] * scale
+            wide = (d[copy] / k - t["reach"][0]) / max(t["reach"][1] - t["reach"][0], 1e-6)
+            straight = t["end"] + t["across"][0] + wide[:, None] * (t["across"][-1] - t["across"][0]) - t["way"] * (inside[copy] * src_s[-1] * scale)[:, None]      # laid out straight, whatever bend it comes from
+            for n in range(1, int(np.ceil(t["more"] / max(long - 0.1 * ppc_, 1))) + 1):
+                to = straight + t["way"] * (long - 0.1 * ppc_) * n      # laid a little over each other, so no seam shows
+                fits = ends.within(t, to, ppc_)
+                add.append(copy[fits]); by.append(to[fits])
+            away[(inside >= -1) & (inside < 0.2)] = False      # here the outline of the body hides it, not the rougher 3D one
+        if add or not keep.all():
+            take = np.concatenate([np.flatnonzero(keep), *add]).astype(int)
+            placed = np.vstack([base[keep], *by])
+            joint = np.zeros(len(take), bool)
+            pix, ys, xs, near, s, d, h, tilt, back, v, out, lift, solid, base, away, whose = (m[take] for m in (pix, ys, xs, near, s, d, h, tilt, back, v, out, lift, solid, base, away, whose))
+            base = placed
+            whose[int(keep.sum()):] = -2       # the added part
+            share = s / src_s[-1]
+            for side_, e in enumerate(tails):  # its dark sides would show as a fold where it is joined on
+                if e is not None and e["more"] > 0:
+                    joint |= (share if side_ == 0 else 1 - share) < e["share"] + 0.05
+            joint |= whose == -2
+            if laid:
+                spot, face = spot[take], face[take]
     rgb = colour[ys, xs]
     lamp = np.array(person["light_from"], float)
     lamp[2] = max(lamp[2], 0.6 * np.hypot(*lamp[:2]), 1e-3)
@@ -358,6 +443,10 @@ def draw(info, folder, person, length_cm, relit=True, laid=None):
         if laid:
             depth = ((spot[:, 2].mean() - (spot[:, 2] + face[:, 2] * h * level * px)) / px).astype(f32) - (0 if level == 1 else 4)      # fills holes only
             depth[away] = -1e10              # behind the neck or turned away
+        if level < 1:
+            depth[joint] = -1e10
+        elif joint.any():
+            depth[whose == -2] = -1e5        # the added part lies under the necklace itself
         order = np.argsort(depth)
         dim = 1.0 if level == 1 else 0.35 + 0.25 * level
         for dx, dy in ((0, 0), (1, 0), (0, 1), (1, 1)):
@@ -407,12 +496,17 @@ def wear(person_folder, necklace_folder, out, length_cm=LENGTH_CM, finish="model
     crop = cv2.imread(str(person_folder / "crop.png")).astype(f32)
     layers = {k: v.astype(f32) / 255 for k, v in np.load(person_folder / "layers.npz").items()}
     ppc, side, tall = person["px_per_cm"], person["crop_px"], crop.shape[0]
-    laid = on_chest(info, person, person_folder, necklace_folder)
-    colour, alpha, curve, grow, (whose, far) = draw(info, necklace_folder, person, length_cm, finish == "own", laid)
+    person, laid, tails, chosen, hidden = settle(info, person, person_folder, necklace_folder, length_cm, crop.astype(np.uint8), layers)
+    colour, alpha, curve, grow, (whose, far) = draw(info, necklace_folder, person, length_cm, finish == "own", laid, tails)
     hair, body = in_front(crop.astype(np.uint8), layers, ppc)
     # past the neck points the necklace has gone round the back
     row = np.interp(np.arange(side), [curve[0][0], curve[-1][0]], [curve[0][1], curve[-1][1]])
     above = np.clip((np.arange(tall)[:, None] - row[None] + 0.35 * ppc) / (0.15 * ppc), 0, 1)
+    if info["kind"] == "stiff":              # its ends run on until the body or hair hides them; a straight cut through both would show on the skin
+        for side_, t in enumerate(tails):
+            if t is not None:
+                half = np.arange(side) < curve[:, 0].mean() if side_ == 0 else np.arange(side) >= curve[:, 0].mean()
+                above[:, half] = 1
     split = 0
     if len(far):
         above, split = stones.whole(above, (1 - hair) * body, alpha, whose, far)
@@ -421,6 +515,11 @@ def wear(person_folder, necklace_folder, out, length_cm=LENGTH_CM, finish="model
     cv2.polylines(link, [curve.astype(np.int32)], False, 1, int(0.2 * ppc))    # what touches the necklace's line belongs to it
     count, labels, stats, _ = cv2.connectedComponentsWithStats(link)
     seen *= blur(np.isin(labels, 1 + np.flatnonzero(stats[1:, 4] > 0.35 * ppc ** 2)).astype(f32), 0.8)
+    if (whose == -2).any():                  # an added part that is cut off from the necklace itself is not shown
+        count, labels = cv2.connectedComponents((seen > 0.3).astype(np.uint8))
+        size, added = np.bincount(labels.ravel(), minlength=count), np.bincount(labels.ravel(), (whose == -2).ravel(), count)
+        lone = 1 + np.flatnonzero(added[1:] > 0.5 * size[1:])
+        seen *= 1 - cv2.dilate(np.isin(labels, lone).astype(np.uint8), disc(0.05 * ppc)).astype(f32)
     solid = seen > 0.6
     if solid.sum() < 0.3 * ppc ** 2:
         raise Unsure("the necklace is not visible on this photo")
@@ -482,6 +581,12 @@ def wear(person_folder, necklace_folder, out, length_cm=LENGTH_CM, finish="model
               "drop_cm": round(float((ys.max() - (person["hide_left"][1] + person["hide_right"][1]) / 2) / ppc), 1),
               "lowest_off_centre_cm": round(float((np.median(xs[ys > ys.max() - 0.3 * ppc]) - middle) / ppc), 1),
               "warnings": info["warnings"] + person["notes"]}
+    # does the finished picture show an end in the open, or at a place that cannot be right?
+    open_ = [0.0 if t is None else round(float(ends.left_open(seen, hidden, t, ppc)), 2) for t in tails]
+    report["ends"] = {"from": chosen["ways"], "moved_cm": chosen["moved_cm"], "longer_cm": [None if t is None else round(t["more"] / ppc, 1) for t in tails], "open": open_}
+    bad = [w for w, o, x in zip(("left", "right"), open_, chosen["wrong"]) if o > ends.OPEN or x]
+    if bad:
+        report["warnings"].append(f"the {' and '.join(bad)} end of the necklace may not look right: please check where it goes behind the neck, or use a photo that shows the neck more clearly")
     if size_doubt(info, length_cm):
         report["warnings"].append(size_doubt(info, length_cm))
     if grow > 1.15:

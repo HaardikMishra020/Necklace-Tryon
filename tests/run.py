@@ -44,7 +44,10 @@ def person(name, work, necklace):
 def positions(folder, necklace):
     """Where the piece's line runs, in photo pixels."""
     q, info = json.loads((folder / "person.json").read_text()), json.loads((necklace / "necklace.json").read_text())
-    laid = pl.on_chest(info, q, folder, necklace) if hasattr(pl, "on_chest") else None
+    if hasattr(pl, "settle"):                            # the ends as they are drawn, after the app has corrected them
+        q, laid, *_ = pl.settle(info, q, folder, necklace, pl.LENGTH_CM, cv2.imread(str(folder / "crop.png")), pl.layers_of(folder))
+    else:
+        laid = pl.on_chest(info, q, folder, necklace) if hasattr(pl, "on_chest") else None
     curve = laid["curve"] if laid else pl.place(info, q, pl.LENGTH_CM)[1]
     curve = curve + np.array(q["crop_at"])
     low = curve[curve[:, 1] > curve[:, 1].max() - 0.05 * q["px_per_cm"]].mean(0)

@@ -21,7 +21,7 @@ from prepare_necklace import load
 MODELS = Path(__file__).resolve().parent / "models"
 CROP_CM = 22.0          # crop side = 3.46 x eye distance; assumes 6.36 cm between the pupils
 OUT_CM = 1.0            # the neck has turned into the shoulder once its edge has moved out this far
-READING = 6             # raise this when the reading changes: people saved with an older number are read again
+READING = 7             # raise this when the reading changes: people saved with an older number are read again
 WIDE_CM, ABOVE_CM = 33.0, 8.0      # the view the chain ends are looked for in, and how much of it lies above the chin
 LIMIT_CM = 5.5          # look for that turn at most this far below the narrowest part
 IRIS = (468, 473)
@@ -245,15 +245,6 @@ def rules(model, photo, face, side, ppc):
     return [np.add(p, (x, y)) for p in (left, right)], list(how) if not isinstance(how, str) else [how] * 2, (crop, layers, x, y, size)
 
 
-CHOKER_CM = 36           # a chain shorter than this is worn as a choker
-
-
-def by_model(info, length_cm):
-    """Which method finds the neck ends: the trained model for chains, beads and pendants, the older rules for collars and chokers (R235),
-    and for everything when the model's file is not there."""
-    return neck_model.FILE.exists() and info["kind"] != "stiff" and length_cm >= CHOKER_CM
-
-
 def neck_covered(area, ends, ppc):
     """Whether clothes, such as a turtleneck, cover the throat, 4 cm below the middle of the two ends. The model learned from bare necks and
     then marks the top of the cloth (R236). Seen on one such photo: cloth 0.92 there, 0.02 on 14 bare necks (R237)."""
@@ -264,7 +255,7 @@ def neck_covered(area, ends, ppc):
     return bool(near.any() and layers["clothes"][near].mean() > 0.5)
 
 
-def detect(path, out, by_model=True):
+def detect(path, out):
     photo = load(path)
     if photo is None:
         sys.exit(f"cannot read {path}")
@@ -278,24 +269,26 @@ def detect(path, out, by_model=True):
             crop, x, y, size = cut(photo, (ends[0][0] + ends[1][0]) / 2, (ends[0][1] + ends[1][1]) / 2 - 0.275 * side, side)
             return crop, segment(model, crop), x, y, size
 
-        sure, good, area = [], [], None
-        if by_model:
-            ends, sure = neck_model.points(photo, face)
-            ends, how, area = list(ends), ["model", "model"], around(ends)
-            good = [] if neck_covered(area, ends, ppc) else [k for k in (0, 1) if sure[k] >= neck_model.SURE]
-        if len(good) < 2:                        # the older rules decide where the model is not sure, and on a covered neck
-            try:
-                older, older_how, older_area = rules(model, photo, face, side, ppc)
-                if good:
-                    k = 1 - good[0]
-                    ends[k], how[k] = older[k], older_how[k]
-                    area = around(ends)
-                else:
-                    ends, how, area = older, older_how, older_area
-            except SystemExit:
-                if not by_model:
-                    raise
-                notes.append("the neck is hard to see in this photo; please check where the necklace goes behind the neck")
+        def around(ends):
+            crop, x, y, size = cut(photo, (ends[0][0] + ends[1][0]) / 2, (ends[0][1] + ends[1][1]) / 2 - 0.275 * side, side)
+            return crop, segment(model, crop), x, y, size
+
+        found, area = {}, None                   # every place found for the ends; ends.py picks per necklace
+        try:
+            ends, how, area = rules(model, photo, face, side, ppc)
+            found["rules"] = {"ends": ends, "how": how, "sure": [1.0, 1.0]}
+        except SystemExit:
+            if not neck_model.FILE.exists():
+                raise
+        if neck_model.FILE.exists():
+            seen, sure = neck_model.points(photo, face)
+            seen_area = around(seen)
+            if "rules" not in found or not neck_covered(seen_area, seen, ppc):
+                found["model"] = {"ends": list(seen), "how": ["model", "model"], "sure": [float(v) for v in sure]}
+                if "rules" not in found or min(sure) >= neck_model.SURE:
+                    ends, how, area = list(seen), ["model", "model"], seen_area
+        if len(found) == 1 and "model" in found and min(sure) < neck_model.SURE:
+            notes.append("the neck is hard to see in this photo; please check where the necklace goes behind the neck")
         crop, layers, x, y, size = area
         left, right = (np.subtract(p, (x, y)) for p in ends)
     if size < 0.99 * side:
@@ -306,7 +299,8 @@ def detect(path, out, by_model=True):
               "hide_right": [round(v) for v in right], "hide_how": how, "neck_width_px": round(right[0] - left[0]),
               "head_yaw_deg": round(yaw, 1), "body_turn_deg": turn, "body_turn_how": turn_how,
               "light_from": [round(v, 1) for v in source],
-              "model_sure": [round(float(v), 2) for v in sure], "notes": notes}
+              "found": {k: {"left": (np.array(v["ends"][0]) - (x, y)).round(1).tolist(), "right": (np.array(v["ends"][1]) - (x, y)).round(1).tolist(), "how": list(v["how"]),
+                              "sure": [round(s, 2) for s in v["sure"]]} for k, v in found.items()}, "notes": notes}
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     (out / "person.json").write_text(json.dumps(person, indent=1))
